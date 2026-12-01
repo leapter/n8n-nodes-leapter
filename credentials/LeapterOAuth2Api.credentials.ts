@@ -25,7 +25,7 @@ export class LeapterOAuth2Api implements ICredentialType {
 	properties: INodeProperties[] = [
 		{
 			displayName:
-				'Ask an owner or admin of your Leapter team to create a Client ID with the OAuth Redirect URL above in the Leapter Lab (Integrations → n8n), then enter that Client ID. For self-hosted Leapter, ask your administrator. Alternatively, use Service Account Key.',
+				'Ask an owner or admin of your Leapter team to create a Client ID with the OAuth Redirect URL above in the Leapter Lab (Integrations → OAuth Clients), then enter that Client ID. For self-hosted Leapter, ask your administrator. Alternatively, use Service Account Key.',
 			name: 'registrationNotice',
 			type: 'notice',
 			default: '',
