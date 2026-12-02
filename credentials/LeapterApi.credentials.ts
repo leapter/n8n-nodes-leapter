@@ -148,6 +148,13 @@ export class LeapterApi implements ICredentialType {
 
   properties: INodeProperties[] = [
     {
+      displayName:
+        'For customer-hosted clusters only. On the Leapter SaaS cluster use the Leapter OAuth2 API credential.',
+      name: 'clusterNotice',
+      type: 'notice',
+      default: '',
+    },
+    {
       displayName: 'Service Key',
       name: 'serviceKey',
       type: 'string',
