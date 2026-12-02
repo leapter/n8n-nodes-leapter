@@ -110,6 +110,8 @@ Both credentials create and store a project's evaluation key on first use. Runs 
 
 ### Service Account Key
 
+**For paying customers on their own cluster only.** The Leapter SaaS cluster (`runtime.leapter.com`) has no service account for n8n. There, use the **OAuth2 Sign-in** credential below and sign in as yourself. A customer-hosted cluster can create a service account and a key for n8n; ask your cluster admin.
+
 1. **Deploy the project** in the Leapter Lab to an environment of your Runtime Cluster.
 2. **Create a key for the `n8n` service account** in the Runtime Cluster's Admin UI: **Service accounts → n8n → Create key**. Copy the key (starts with `lk_mgmt_`).
 3. **Create the credential** in n8n: add a "Leapter API" credential, paste that key and save; n8n tests it. For a self-hosted or development cluster, turn on **Advanced Settings** and enter its address as **Leapter Server**, and **Run Address** when it answers runs on another address.
@@ -124,6 +126,8 @@ Both credentials create and store a project's evaluation key on first use. Runs 
 | Run Address | Where the cluster answers blueprint runs. Empty means the Leapter Server; a local cluster answers them on `http://localhost:3003` | No |
 
 ### OAuth2 Sign-in
+
+This is the way to connect on the Leapter SaaS cluster, and it works on a customer cluster too.
 
 1. For **Leapter SaaS**, send Leapter your n8n credential's **OAuth Redirect URL** to enable sign-in. For **self-hosted Leapter**, ask your administrator to register this URL with your sign-in server. The consent page shows **Leapter for n8n**.
 2. Select **OAuth2** in the Leapter node and create a **Leapter OAuth2 API** credential.
