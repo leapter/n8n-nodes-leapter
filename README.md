@@ -110,7 +110,7 @@ Both credentials create and store a project's evaluation key on first use. Runs 
 
 ### Service Account Key
 
-**For paying customers on their own cluster only.** The Leapter SaaS cluster (`runtime.leapter.com`) has no service account for n8n. There, use the **OAuth2 Sign-in** credential below and sign in as yourself. A customer-hosted cluster can create a service account and a key for n8n; ask your cluster admin.
+**For enterprise customers with their own Runtime Cluster only.** The Leapter SaaS cluster (`runtime.leapter.com`) has no service account for n8n. There, use the **OAuth2 Sign-in** credential below and sign in as yourself. A customer-hosted cluster can create a service account and a key for n8n; ask your cluster admin.
 
 1. **Deploy the project** in the Leapter Lab to an environment of your Runtime Cluster.
 2. **Create a key for the `n8n` service account** in the Runtime Cluster's Admin UI: **Service accounts → n8n → Create key**. Copy the key (starts with `lk_mgmt_`).
