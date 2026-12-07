@@ -34,15 +34,30 @@ const engine404 = () => failed(404, '404 page not found');
 const ran = () => ({ body: { total: 3 }, headers: { 'x-run-id': 'run-1' } });
 
 // An execution or field-load context for project dev::app, blueprint bp-1, whose credential holds
-// a key for the project. `answer` gets each request through the credential.
+// a key for the project. `answer` gets each request through the credential; `parameters` replaces
+// node parameters.
 let serial = 0;
-function context({ credential = {}, answer = ran } = {}) {
+function context({
+  credential = {},
+  answer = ran,
+  parameters: changed = {},
+  items = [{ json: {} }],
+  continueOnFail = false,
+} = {}) {
   serial += 1;
   const calls = [];
-  const parameters = { project: 'dev::app', operation: 'bp-1', inputMode: 'json', parametersJson: '{"a":1}' };
+  const hints = [];
+  const parameters = {
+    project: 'dev::app',
+    operation: 'bp-1',
+    inputMode: 'json',
+    parametersJson: '{"a":1}',
+    ...changed,
+  };
   return {
     calls,
-    getInputData: () => [{ json: {} }],
+    hints,
+    getInputData: () => items,
     getExecutionId: () => 'execution-1',
     getNode: () => NODE,
     async getCredentials() {
@@ -56,8 +71,8 @@ function context({ credential = {}, answer = ran } = {}) {
     // Execution: (name, itemIndex, fallback); field load: (name, fallback)
     getNodeParameter: (name, ...rest) =>
       parameters[name] ?? rest.find((value) => typeof value !== 'number' && typeof value !== 'object') ?? {},
-    continueOnFail: () => false,
-    addExecutionHints() {},
+    continueOnFail: () => continueOnFail,
+    addExecutionHints: (hint) => hints.push(hint),
     helpers: {
       async httpRequestWithAuthentication(_type, options) {
         calls.push(`${options.method} ${options.url}`);
@@ -132,4 +147,348 @@ test('a field load that reaches the control plane shows the Run Address notice a
     'GET https://cluster.example/runtime-management/environments/dev/status',
     'GET https://cluster.example/runtime/api/v1/dev/app/openapi',
   ]);
+});
+
+// The cluster's answers for project dev::app with blueprint bp-1: `/status`, then the engine
+const STATUS = { environments: [{ applications: [{ slug: 'app', callable: [{ id: 'bp-1', name: 'Blueprint' }] }] }] };
+const serving = (engine) => (options) => (options.url.endsWith('/status') ? STATUS : engine(options));
+const unauthorized = () => {
+  throw failed(401, { detail: 'Unauthorized' });
+};
+
+// The OpenAPI document of a project whose blueprint bp-1 takes `schema` as its input
+const documentWith = (schema, components = {}) => ({
+  paths: {
+    '/models/bp-1/runs': { post: { requestBody: { content: { 'application/json': { schema } } } } },
+  },
+  components: { schemas: components },
+});
+const fieldsOf = async (document) => {
+  const ctx = context({ answer: serving(() => document) });
+  return (await node.methods.resourceMapping.getOperationFields.call(ctx)).fields;
+};
+const field = (id, displayName, type, more = {}) => ({
+  id,
+  displayName,
+  required: false,
+  defaultMatch: false,
+  display: true,
+  type,
+  canBeUsedToMatch: false,
+  ...more,
+});
+
+// n8n-workflow's sleep() is a setTimeout: let the pending requests settle, then pass 10 s
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+async function passRetryIntervals(t, count) {
+  for (let interval = 0; interval < count; interval++) {
+    await settle();
+    t.mock.timers.tick(10_000);
+  }
+}
+const mockClock = (t) => t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+
+test("a blueprint's inputs become fields of the matching type", async () => {
+  const fields = await fieldsOf(
+    documentWith({
+      required: ['name'],
+      properties: {
+        name: { type: 'string', description: 'Full name' },
+        age: { type: 'integer' },
+        score: { type: 'number' },
+        active: { type: 'boolean' },
+        address: { type: 'object' },
+        untyped: {},
+        unknown: { type: 'date' },
+      },
+    }),
+  );
+  assert.deepEqual(fields, [
+    field('body.name', 'name - Full name', 'string', { required: true }),
+    field('body.age', 'age', 'number'),
+    field('body.score', 'score', 'number'),
+    field('body.active', 'active', 'boolean'),
+    field('body.address', 'address', 'object'),
+    field('body.untyped', 'untyped', 'string'),
+    field('body.unknown', 'unknown', 'string'),
+  ]);
+});
+
+test('an input with fixed values becomes a dropdown, a list a JSON text field with an example', async () => {
+  const fields = await fieldsOf(
+    documentWith({
+      properties: {
+        level: { type: 'string', enum: ['low', 'high'] },
+        tags: { type: 'array', items: { type: 'string' }, description: 'Labels' },
+        counts: { type: 'array', items: { type: 'integer' } },
+        anything: { type: 'array' },
+      },
+    }),
+  );
+  assert.deepEqual(fields, [
+    field('body.level', 'level', 'options', {
+      options: [
+        { name: 'low', value: 'low' },
+        { name: 'high', value: 'high' },
+      ],
+    }),
+    field('body.tags', 'tags - Labels (JSON array)', 'string', { defaultValue: '["value1", "value2"]' }),
+    field('body.counts', 'counts (JSON array)', 'string', { defaultValue: '[1, 2, 3]' }),
+    field('body.anything', 'anything (JSON array)', 'string', { defaultValue: '["value1", "value2"]' }),
+  ]);
+});
+
+test("references into the document's schemas are followed, for the input and for a field", async () => {
+  const fields = await fieldsOf(
+    documentWith(
+      { $ref: '#/components/schemas/Input' },
+      {
+        Input: { required: ['level'], properties: { level: { $ref: '#/components/schemas/Level' } } },
+        Level: { type: 'string', enum: ['low', 'high'], description: 'Risk' },
+      },
+    ),
+  );
+  assert.equal(fields.length, 1);
+  assert.equal(fields[0].displayName, 'level - Risk');
+  assert.equal(fields[0].type, 'options');
+  assert.equal(fields[0].required, true);
+});
+
+test('a blueprint without inputs gets one hidden placeholder field', async () => {
+  const placeholder = [
+    field('__leapter_no_inputs', 'This blueprint takes no inputs', 'string', { display: false }),
+  ];
+  assert.deepEqual(await fieldsOf({ paths: { '/models/bp-1/runs': { post: {} } } }), placeholder);
+  assert.deepEqual(await fieldsOf(documentWith({ type: 'object' })), placeholder);
+});
+
+test("a document without the blueprint's run path fails the field load", async () => {
+  await assert.rejects(
+    fieldsOf({ paths: { '/models/other/runs': { post: {} } } }),
+    /Failed to load operation fields: Path \/models\/bp-1\/runs not found in spec/,
+  );
+});
+
+test('a field load asks 7 times over a minute, then says the access is still not active', async (t) => {
+  mockClock(t);
+  const ctx = context({ answer: serving(unauthorized) });
+  const load = node.methods.resourceMapping.getOperationFields.call(ctx);
+  await passRetryIntervals(t, 6);
+  assert.deepEqual(await load, {
+    fields: [],
+    emptyFieldsNotice: 'Access to app is still not active after a minute. Click Retry to try again.',
+  });
+  assert.equal(ctx.calls.filter((call) => call.endsWith('/openapi')).length, 7);
+});
+
+test('a Visual Mapping run sends the mapped fields, lists and objects parsed from their JSON text', async () => {
+  let sent;
+  const ctx = context({
+    parameters: {
+      inputMode: 'visual',
+      parameters: {
+        value: {
+          'body.name': 'Ann',
+          'body.age': 41,
+          'body.tags': ' ["a", "b"] ',
+          'body.address': '{"city": "Ulm"}',
+          'body.note': '[not JSON]',
+          __leapter_no_inputs: '',
+          other: 'not a blueprint input',
+        },
+      },
+    },
+    answer: (options) => {
+      sent = options;
+      return ran();
+    },
+  });
+  const [[item]] = await node.execute.call(ctx);
+  assert.deepEqual(sent.body, {
+    name: 'Ann',
+    age: 41,
+    tags: ['a', 'b'],
+    address: { city: 'Ulm' },
+    note: '[not JSON]',
+  });
+  assert.equal(sent.headers['X-Correlation-Id'], 'execution-1');
+  assert.deepEqual(item.pairedItem, { item: 0 });
+});
+
+test('a Visual Mapping run of a blueprint without inputs sends an empty body', async () => {
+  let sent;
+  const ctx = context({
+    parameters: { inputMode: 'visual', parameters: { value: { __leapter_no_inputs: '' } } },
+    answer: (options) => {
+      sent = options;
+      return ran();
+    },
+  });
+  await node.execute.call(ctx);
+  assert.deepEqual(sent.body, {});
+});
+
+test('Parameters (JSON) takes an object or its JSON text', async () => {
+  for (const parametersJson of ['{"a": {"b": [1]}}', { a: { b: [1] } }]) {
+    let sent;
+    const ctx = context({
+      parameters: { parametersJson },
+      answer: (options) => {
+        sent = options;
+        return ran();
+      },
+    });
+    await node.execute.call(ctx);
+    assert.deepEqual(sent.body, { a: { b: [1] } });
+  }
+});
+
+test('Parameters (JSON) that is not a JSON object fails before any request', async () => {
+  const invalid = context({ parameters: { parametersJson: '{"a": 1' } });
+  await assert.rejects(node.execute.call(invalid), /Parameters \(JSON\) is not valid JSON/);
+  assert.deepEqual(invalid.calls, []);
+
+  for (const parametersJson of ['[1, 2]', '"text"', '3', 'null']) {
+    const ctx = context({ parameters: { parametersJson } });
+    await assert.rejects(node.execute.call(ctx), /Parameters \(JSON\) must be a JSON object/);
+    assert.deepEqual(ctx.calls, []);
+  }
+});
+
+test('a project value that is not environment::application fails before any request', async () => {
+  for (const project of ['', 'dev', 'dev::', 'dev::app::extra']) {
+    const ctx = context({ parameters: { project } });
+    await assert.rejects(node.execute.call(ctx), /No project selected/);
+    assert.deepEqual(ctx.calls, []);
+  }
+});
+
+test('the project list has every project with a public blueprint, sorted, and filters by the search text', async () => {
+  const applications = {
+    dev: [
+      { slug: 'zeta', callable: [{ id: 'bp-1', name: 'Blueprint' }] },
+      { slug: 'empty', callable: [] },
+      { slug: 'beta', callable: [{ id: 'bp-2', name: 'Blueprint' }] },
+    ],
+    prod: [{ slug: 'alpha', callable: [{ id: 'bp-3', name: 'Blueprint' }] }, { slug: 'undeployed' }],
+  };
+  const answer = ({ url }) => {
+    const environment = /environments\/([^/]+)\/status$/.exec(url)?.[1];
+    return environment
+      ? { environments: [{ applications: applications[environment] }] }
+      : { environments: [{ slug: 'dev' }, { slug: 'prod' }] };
+  };
+  const all = await node.methods.listSearch.searchProjects.call(context({ answer }));
+  assert.deepEqual(all, {
+    results: [
+      { name: 'dev · beta', value: 'dev::beta' },
+      { name: 'dev · zeta', value: 'dev::zeta' },
+      { name: 'prod · alpha', value: 'prod::alpha' },
+    ],
+  });
+  const found = await node.methods.listSearch.searchProjects.call(context({ answer }), ' PROD ');
+  assert.deepEqual(found, { results: [{ name: 'prod · alpha', value: 'prod::alpha' }] });
+});
+
+test('with one environment the project list shows the project names alone', async () => {
+  const answer = ({ url }) => (url.endsWith('/status') ? STATUS : { environments: [{ slug: 'dev' }] });
+  const ctx = context({ answer });
+  assert.deepEqual(await node.methods.listSearch.searchProjects.call(ctx), {
+    results: [{ name: 'app', value: 'dev::app' }],
+  });
+  assert.deepEqual(ctx.calls, [
+    'GET https://cluster.example/runtime-management/environments',
+    'GET https://cluster.example/runtime-management/environments/dev/status',
+  ]);
+});
+
+test("the blueprint list is sorted by name and requests the project's engine ahead of the field load", async () => {
+  const callable = [
+    { id: 'bp-1', name: 'Blueprint' },
+    { id: 'bp-0', name: 'Appraisal' },
+  ];
+  const ctx = context({
+    answer: ({ url }) =>
+      url.endsWith('/status') ? { environments: [{ applications: [{ slug: 'app', callable }] }] } : {},
+  });
+  assert.deepEqual(await node.methods.loadOptions.getOperations.call(ctx), [
+    { name: 'Appraisal', value: 'bp-0' },
+    { name: 'Blueprint', value: 'bp-1' },
+  ]);
+  await settle();
+  assert.deepEqual([...ctx.calls].sort(), [
+    'GET https://cluster.example/runtime-management/environments/dev/status',
+    'GET https://cluster.example/runtime/api/v1/dev/app/openapi',
+  ]);
+});
+
+test('without a project the blueprint list is empty and nothing is requested', async () => {
+  const ctx = context({ parameters: { project: '' } });
+  assert.deepEqual(await node.methods.loadOptions.getOperations.call(ctx), []);
+  await settle();
+  assert.deepEqual(ctx.calls, []);
+});
+
+test("with Continue On Fail a failed run becomes an item with the error and the cluster's answer", async () => {
+  let requests = 0;
+  const ctx = context({
+    items: [{ json: {} }, { json: {} }],
+    continueOnFail: true,
+    answer: () => {
+      requests += 1;
+      if (requests === 1) {
+        throw failed(422, { title: 'Unprocessable', detail: 'age must be a number' });
+      }
+      return ran();
+    },
+  });
+  const [[refused, succeeded]] = await node.execute.call(ctx);
+  assert.equal(refused.json.statusCode, 422);
+  assert.equal(refused.json.detail, 'age must be a number');
+  assert.equal(typeof refused.json.error, 'string');
+  assert.deepEqual(refused.pairedItem, { item: 0 });
+  assert.equal(succeeded.json.total, 3);
+  assert.deepEqual(succeeded.pairedItem, { item: 1 });
+});
+
+test('with Continue On Fail an error without an answer of the cluster is the message alone', async () => {
+  const ctx = context({ continueOnFail: true, parameters: { parametersJson: '[]' } });
+  const [[item]] = await node.execute.call(ctx);
+  assert.deepEqual(item.json, {
+    error: 'Blueprint execution failed: Parameters (JSON) must be a JSON object.',
+  });
+});
+
+test('a run that waited for its access says for how long', async (t) => {
+  mockClock(t);
+  let requests = 0;
+  const ctx = context({
+    answer: () => {
+      requests += 1;
+      return requests === 1 ? unauthorized() : ran();
+    },
+  });
+  const run = node.execute.call(ctx);
+  await passRetryIntervals(t, 1);
+  const [[item]] = await run;
+  assert.equal(item.json.total, 3);
+  assert.deepEqual(ctx.hints, [
+    { message: 'Access to app was activated; this run waited 10 s.', type: 'info', location: 'outputPane' },
+  ]);
+});
+
+test('a run without a wait adds no hint', async () => {
+  const ctx = context();
+  await node.execute.call(ctx);
+  assert.deepEqual(ctx.hints, []);
+});
+
+test('a run asks 7 times over a minute, then fails', async (t) => {
+  mockClock(t);
+  const ctx = context({ answer: unauthorized });
+  const run = node.execute.call(ctx);
+  const refused = assert.rejects(run);
+  await passRetryIntervals(t, 6);
+  await refused;
+  assert.equal(ctx.calls.length, 7);
 });
