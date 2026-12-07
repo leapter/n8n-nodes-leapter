@@ -40,3 +40,6 @@ jobs:
 
       - name: Unit tests
         run: pnpm test
+
+      - name: Package contents
+        run: pnpm check:package

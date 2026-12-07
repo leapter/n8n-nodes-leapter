@@ -33,10 +33,12 @@
 		"e2e": "bash e2e/run.sh",
 		"e2e:queue": "bash e2e/queue.sh",
 		"check:public": "bash scripts/check-public.sh",
+		"check:package": "node scripts/check-package.mjs",
 		"prepublishOnly": "n8n-node prerelease"
 	},
 	"files": [
-		"dist"
+		"dist",
+		"!dist/**/*.tsbuildinfo"
 	],
 	"n8n": {
 		"n8nNodesApiVersion": 1,
