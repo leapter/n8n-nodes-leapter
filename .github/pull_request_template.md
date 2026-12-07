@@ -20,6 +20,9 @@ All commits must follow [Conventional Commits](https://www.conventionalcommits.o
 Breaking changes: add `!` after type (e.g., `feat!: change auth method`)
 
 ## Test plan
+Behavior changes and bug fixes should include a unit test in `test/`.
+
+- [ ] `pnpm test` passes
 - [ ] `pnpm build` succeeds
 - [ ] `pnpm lint` passes
 - [ ] `pnpm check:public` passes, and this description contains no internal information either

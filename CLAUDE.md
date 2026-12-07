@@ -18,6 +18,7 @@ pnpm lint             # Check for lint errors
 pnpm lint:fix         # Auto-fix lint errors
 pnpm dev              # Start dev mode with n8n
 pnpm test             # tsc, then unit tests (node:test, test/*.test.mjs against dist/)
+pnpm check:public     # Fail if tracked files contain internal links, paths or credentials
 pnpm e2e              # n8n in Docker against a Runtime Cluster (e2e/README.md)
 pnpm e2e:queue        # the same in n8n queue mode: main and worker share keys through the credential
 ```
@@ -84,6 +85,13 @@ Releases are cut from the GitHub Releases UI (draft a release with a `vX.Y.Z` ta
 - In resource-mapper field loads, return actionable `NodeOperationError` messages as `emptyFieldsNotice`: n8n hides thrown errors there.
 - Support `continueOnFail()` for graceful degradation
 - Return error in json output when continuing on fail
+
+### Testing
+- **Test-first:** write a failing unit test before changing production code, confirm it fails for the right reason, then write the minimal code to make it pass.
+- **Bug fixes:** start with a test that reproduces the bug and fails, fix the root cause, and run the full suite for regressions.
+- **Keep unit tests fast and deterministic:** tests live in `test/*.test.mjs` (`node:test`, run against `dist/` via `pnpm test`). Never sleep in real time — use the test runner's mock clock (`t.mock.timers`) for retries and timeouts, and restore any shared state in teardown.
+- **Before pushing:** run `pnpm test`, `pnpm lint`, `pnpm build`, and `pnpm check:public`.
+- **Before a release:** run `pnpm e2e` (and `pnpm e2e:queue` when key handling changes) against a Runtime Cluster on the oldest and newest supported n8n versions (see `e2e/README.md`).
 
 ## Architecture
 
