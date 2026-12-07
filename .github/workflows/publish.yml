@@ -97,6 +97,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm build
+      - run: pnpm test
+      - run: pnpm check:package
 
       # The Node 22 line bundles npm 10.x; `npm stage` landed in npm 11.15.0.
       - run: npm install --global npm@11.15.0
