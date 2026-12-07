@@ -150,6 +150,7 @@ n8n stores evaluation keys encrypted in the credential and does not send them to
 ## Compatibility
 
 - **Minimum n8n version**: 2.0.0 for Service Account Key; 2.27.0 for OAuth2 sign-in
+- **CI type-check & unit tests**: `n8n-workflow` 2.0.1 (shipped with n8n 2.0.3) and the newest lockfile version
 - **OAuth2 tested with**: n8n 2.27.5 and 2.44.7, including reconnect, expired sign-in and persisted-key runs
 - **Service Account Key tested with**: n8n 2.0.3, 2.27.5, 2.39.6, 2.44.5 and 2.44.7
 

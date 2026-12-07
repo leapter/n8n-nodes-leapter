@@ -12,6 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      # Matches the minimum supported n8n version in README.md ("Compatibility").
+      OLDEST_N8N_WORKFLOW: '2.0.1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,3 +46,14 @@ jobs:
 
       - name: Package contents
         run: pnpm check:package
+
+      - name: Type-check and unit tests (oldest supported n8n-workflow)
+        run: |
+          pnpm add -D --no-lockfile "n8n-workflow@${OLDEST_N8N_WORKFLOW}"
+          INSTALLED=$(node -p "require('./node_modules/n8n-workflow/package.json').version")
+          if [ "$INSTALLED" != "$OLDEST_N8N_WORKFLOW" ]; then
+            echo "::error::Expected n8n-workflow@${OLDEST_N8N_WORKFLOW}, got ${INSTALLED}"
+            exit 1
+          fi
+          rm -rf dist
+          pnpm test
