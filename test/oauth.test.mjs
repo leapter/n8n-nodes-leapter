@@ -11,9 +11,13 @@ const { Leapter } = require('../dist/nodes/Leapter/Leapter.node.js');
 
 const credential = new LeapterOAuth2Api();
 const node = new Leapter();
-const expression = new Expression('UTC');
 const property = (name) => credential.properties.find((entry) => entry.name === name);
-const derive = (name, fields) => expression.resolveSimpleParameterValue(property(name).default, { $self: fields });
+const derive = (name, fields) => {
+  const value = property(name).default;
+  return Expression.resolveWithoutWorkflow(value.startsWith('=') ? value.slice(1) : value, {
+    $self: fields,
+  });
+};
 const key = (id) => ({ id, key: `evaluation-${id}`, mintedAt: Date.now() });
 let serial = 0;
 const jwt = (claims) => `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`;
