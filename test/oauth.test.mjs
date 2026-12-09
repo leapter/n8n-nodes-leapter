@@ -106,7 +106,39 @@ test('custom server settings survive n8n credential save and derive all addresse
   }
   assert.equal(derive('runUrl', { ...fields, customRunUrl: undefined }), '');
   const customFields = credential.properties.filter((entry) => entry.displayOptions?.show?.showAdvanced?.includes(true));
-  assert.equal(customFields.length, 4);
+  assert.equal(customFields.length, 6);
+});
+
+test('the sign-in URLs are fields and fall back to the Leapter Identity paths', () => {
+  const base = { showAdvanced: true, customSignInServer: 'https://identity.example/auth/v1' };
+  // An empty field keeps the sign-in server with the path Leapter Identity uses.
+  for (const empty of [{}, { customAuthUrl: '', customAccessTokenUrl: '' }]) {
+    const fields = { ...base, ...empty };
+    assert.equal(derive('authUrl', fields), 'https://identity.example/auth/v1/oauth/authorize');
+    assert.equal(derive('accessTokenUrl', fields), 'https://identity.example/auth/v1/oauth/token');
+  }
+  // A cluster with its own sign-in service answers on other paths.
+  const broker = {
+    ...base,
+    customAuthUrl: 'https://cluster.example/auth/authorize',
+    customAccessTokenUrl: 'https://cluster.example/auth/token',
+  };
+  const saved = NodeHelpers.getNodeParameters(credential.properties, broker, false, false, null, null);
+  assert.deepEqual(saved, broker);
+  for (const values of [broker, saved]) {
+    assert.equal(derive('authUrl', values), broker.customAuthUrl);
+    assert.equal(derive('accessTokenUrl', values), broker.customAccessTokenUrl);
+  }
+  // Spaces and trailing slashes are trimmed, as for the sign-in server.
+  const untidy = {
+    ...base,
+    customAuthUrl: ' https://cluster.example/auth/authorize/ ',
+    customAccessTokenUrl: ' https://cluster.example/auth/token// ',
+  };
+  assert.equal(derive('authUrl', untidy), 'https://cluster.example/auth/authorize');
+  assert.equal(derive('accessTokenUrl', untidy), 'https://cluster.example/auth/token');
+  // Each field stands alone: one filled field does not change the other.
+  assert.equal(derive('accessTokenUrl', { ...base, customAuthUrl: broker.customAuthUrl }), 'https://identity.example/auth/v1/oauth/token');
 });
 
 test('turning off custom server selects hosted settings before and after n8n saves', () => {
@@ -114,6 +146,8 @@ test('turning off custom server selects hosted settings before and after n8n sav
     showAdvanced: false,
     customClusterUrl: 'https://cluster.example', customRunUrl: 'https://run.example',
     customSignInServer: 'https://identity.example/auth/v1', customClientId: 'custom-client',
+    customAuthUrl: 'https://cluster.example/auth/authorize',
+    customAccessTokenUrl: 'https://cluster.example/auth/token',
   };
   const saved = NodeHelpers.getNodeParameters(credential.properties, fields, false, false, null, null);
   assert.deepEqual(saved, {});

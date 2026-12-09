@@ -140,6 +140,10 @@ This is the way to connect on the Leapter SaaS cluster, and it works on a custom
 | Run Address | Where the cluster answers runs; leave empty to use the Leapter Server |
 | Sign-in Server | From your Leapter administrator |
 | Client ID | From your Leapter administrator |
+| Authorization URL | Where the sign-in starts; leave empty for `<sign-in server>/oauth/authorize` |
+| Access Token URL | Where n8n exchanges the sign-in code for tokens; leave empty for `<sign-in server>/oauth/token` |
+
+A cluster that runs its own sign-in service may answer on other paths, such as `https://cluster.example.com/auth/authorize` and `https://cluster.example.com/auth/token`. The sign-in server publishes both URLs at `<sign-in server>/.well-known/openid-configuration`, as `authorization_endpoint` and `token_endpoint`. Fill both fields or leave both empty.
 
 The sign-in uses OAuth2 with PKCE and the `openid email profile` scopes. The id token lasts an hour; token refresh does not renew it. After that, listing projects or Blueprints and granting access to another project requires **Reconnect** (called **Switch account** in some n8n versions). Runs for projects with stored evaluation keys keep working, including after an n8n restart. Reconnecting preserves those keys.
 
