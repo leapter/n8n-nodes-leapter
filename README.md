@@ -106,7 +106,7 @@ Choose **Service Account Key** or **OAuth2** in the selector at the top right of
 - **Service Account Key** is the default, for shared or unattended workflows. An admin gives you a key of the cluster's `n8n` service account. Existing workflows keep using this credential without changes.
 - **OAuth2** signs in with your own Leapter account, for members on a registered n8n install. You need the **operator** role in the target environment and n8n **2.27 or later**.
 
-Both credentials create and store a project's evaluation key on first use. Runs send only that key to the engine; management calls use the service key or the signed-in member's id token.
+Both credentials create and store a project's evaluation key on first use. Runs send only that key to the engine; management calls use the service key or the signed-in member's access token.
 
 ### Service Account Key
 
@@ -140,8 +140,12 @@ This is the way to connect on the Leapter SaaS cluster, and it works on a custom
 | Run Address | Where the cluster answers runs; leave empty to use the Leapter Server |
 | Sign-in Server | From your Leapter administrator |
 | Client ID | From your Leapter administrator |
+| Authorization URL | Where the sign-in starts; leave empty for `<sign-in server>/oauth/authorize` |
+| Access Token URL | Where n8n exchanges the sign-in code for tokens; leave empty for `<sign-in server>/oauth/token` |
 
-The sign-in uses OAuth2 with PKCE and the `openid email profile` scopes. The id token lasts an hour; token refresh does not renew it. After that, listing projects or Blueprints and granting access to another project requires **Reconnect** (called **Switch account** in some n8n versions). Runs for projects with stored evaluation keys keep working, including after an n8n restart. Reconnecting preserves those keys.
+A cluster that runs its own sign-in service may answer on other paths, such as `https://cluster.example.com/auth/authorize` and `https://cluster.example.com/auth/token`. The sign-in server publishes both URLs at `<sign-in server>/.well-known/openid-configuration`, as `authorization_endpoint` and `token_endpoint`. Fill both fields or leave both empty.
+
+The sign-in uses OAuth2 with PKCE and the `openid email profile` scopes. Management calls send your access token: its audience is the cluster, and a cluster with its own sign-in service puts your group memberships in it. A spent access token is refreshed before the call, so lists keep working during a long editor session; some clusters issue tokens that last only ten minutes. When the refresh fails, listing projects or Blueprints and granting access to another project needs **Reconnect** (called **Switch account** in some n8n versions). Runs for projects with stored evaluation keys keep working, including after an n8n restart. Reconnecting preserves those keys.
 
 **Disconnect** is different from expiry or reconnect: n8n deletes the credential's OAuth token data, including its saved evaluation keys for **all projects using that credential**. Runs then require a new connection and new keys, which may need up to a minute to activate. Disconnect does not revoke the old evaluation keys on the cluster; revoke those separately in the Admin UI when they are no longer needed.
 

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const require = createRequire(import.meta.url);
 const { Expression, NodeApiError, NodeHelpers, NodeOperationError, Workflow } = require('n8n-workflow');
 const { LeapterOAuth2Api } = require('../dist/credentials/LeapterOAuth2Api.credentials.js');
-const { idTokenUsable, oauthKeys, oauthKeyState } = require('../dist/credentials/oauth-keys.js');
+const { accessTokenUsable, oauthKeys, oauthKeyState } = require('../dist/credentials/oauth-keys.js');
 const { credentialTypeOf, controlPlaneRequest, engineRequest, provisionKey } = require('../dist/nodes/Leapter/cluster.js');
 const { Leapter } = require('../dist/nodes/Leapter/Leapter.node.js');
 
@@ -21,13 +21,17 @@ const derive = (name, fields) => {
 const key = (id) => ({ id, key: `evaluation-${id}`, mintedAt: Date.now() });
 let serial = 0;
 const jwt = (claims) => `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`;
+const claimsOf = (token) => JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString());
 function data({ expired = false, keys = {}, ...fields } = {}) {
+  const claims = { sub: `member-${++serial}`, exp: Date.now() / 1000 + (expired ? -1 : 3600) };
   return {
     clusterUrl: 'https://cluster.example',
     runUrl: 'https://run.example',
     oauthTokenData: {
-      id_token: jwt({ sub: `member-${++serial}`, exp: Date.now() / 1000 + (expired ? -1 : 3600) }),
-      access_token: 'access-token',
+      // As the cluster's own sign-in service issues them: the id token names the client, the
+      // access token names the cluster it may be presented to.
+      id_token: jwt({ ...claims, aud: 'client-id' }),
+      access_token: jwt({ ...claims, aud: 'https://cluster.example' }),
       refresh_token: 'refresh-token',
       leapter_eval_keys: keys,
     },
@@ -62,6 +66,9 @@ function context(credentials = data(), { authentication = 'oAuth2', answer, refr
       async refreshOAuth2Token(type) {
         assert.equal(type, 'leapterOAuth2Api');
         if (refresh) await refresh();
+        // The sign-in server answers a refresh with a new access token; the id token stays.
+        const token = credentials.oauthTokenData;
+        token.access_token = jwt({ ...claimsOf(token.access_token), exp: Date.now() / 1000 + 3600 });
         // n8n runs preAuthentication during refresh and persists the merged token data.
         const updated = await credential.preAuthentication.call(ctx, credentials);
         saved.push(updated.oauthTokenData);
@@ -106,7 +113,39 @@ test('custom server settings survive n8n credential save and derive all addresse
   }
   assert.equal(derive('runUrl', { ...fields, customRunUrl: undefined }), '');
   const customFields = credential.properties.filter((entry) => entry.displayOptions?.show?.showAdvanced?.includes(true));
-  assert.equal(customFields.length, 4);
+  assert.equal(customFields.length, 6);
+});
+
+test('the sign-in URLs are fields and fall back to the Leapter Identity paths', () => {
+  const base = { showAdvanced: true, customSignInServer: 'https://identity.example/auth/v1' };
+  // An empty field keeps the sign-in server with the path Leapter Identity uses.
+  for (const empty of [{}, { customAuthUrl: '', customAccessTokenUrl: '' }]) {
+    const fields = { ...base, ...empty };
+    assert.equal(derive('authUrl', fields), 'https://identity.example/auth/v1/oauth/authorize');
+    assert.equal(derive('accessTokenUrl', fields), 'https://identity.example/auth/v1/oauth/token');
+  }
+  // A cluster with its own sign-in service answers on other paths.
+  const broker = {
+    ...base,
+    customAuthUrl: 'https://cluster.example/auth/authorize',
+    customAccessTokenUrl: 'https://cluster.example/auth/token',
+  };
+  const saved = NodeHelpers.getNodeParameters(credential.properties, broker, false, false, null, null);
+  assert.deepEqual(saved, broker);
+  for (const values of [broker, saved]) {
+    assert.equal(derive('authUrl', values), broker.customAuthUrl);
+    assert.equal(derive('accessTokenUrl', values), broker.customAccessTokenUrl);
+  }
+  // Spaces and trailing slashes are trimmed, as for the sign-in server.
+  const untidy = {
+    ...base,
+    customAuthUrl: ' https://cluster.example/auth/authorize/ ',
+    customAccessTokenUrl: ' https://cluster.example/auth/token// ',
+  };
+  assert.equal(derive('authUrl', untidy), 'https://cluster.example/auth/authorize');
+  assert.equal(derive('accessTokenUrl', untidy), 'https://cluster.example/auth/token');
+  // Each field stands alone: one filled field does not change the other.
+  assert.equal(derive('accessTokenUrl', { ...base, customAuthUrl: broker.customAuthUrl }), 'https://identity.example/auth/v1/oauth/token');
 });
 
 test('turning off custom server selects hosted settings before and after n8n saves', () => {
@@ -114,6 +153,8 @@ test('turning off custom server selects hosted settings before and after n8n sav
     showAdvanced: false,
     customClusterUrl: 'https://cluster.example', customRunUrl: 'https://run.example',
     customSignInServer: 'https://identity.example/auth/v1', customClientId: 'custom-client',
+    customAuthUrl: 'https://cluster.example/auth/authorize',
+    customAccessTokenUrl: 'https://cluster.example/auth/token',
   };
   const saved = NodeHelpers.getNodeParameters(credential.properties, fields, false, false, null, null);
   assert.deepEqual(saved, {});
@@ -149,11 +190,52 @@ test('authentication defaults to Service Account Key and binds each credential t
   assert.equal(credentialTypeOf({ getNode: () => ({ parameters: {} }) }), 'leapterApi');
 });
 
-test('management sends the id token as Bearer through plain HTTP, never the access token', async () => {
+test('management sends the access token as Bearer through plain HTTP, never the id token', async () => {
   const ctx = context();
   await controlPlaneRequest(ctx, { ...management, headers: { authorization: 'wrong', 'x-api-key': 'wrong', Accept: 'application/json' } });
-  assert.deepEqual(ctx.calls[0].headers, { Accept: 'application/json', Authorization: `Bearer ${ctx.credentials.oauthTokenData.id_token}` });
+  assert.deepEqual(ctx.calls[0].headers, { Accept: 'application/json', Authorization: `Bearer ${ctx.credentials.oauthTokenData.access_token}` });
   assert.equal(ctx.calls[0].disableFollowRedirect, true);
+  // A token with time left is sent as it is: no refresh, so n8n stores nothing.
+  assert.deepEqual(ctx.saved, []);
+});
+
+test('a spent access token is refreshed once and the request carries the fresh one', async () => {
+  const ctx = context(data({ expired: true }));
+  const spent = ctx.credentials.oauthTokenData.access_token;
+  await controlPlaneRequest(ctx, management);
+  assert.equal(ctx.saved.length, 1);
+  const fresh = ctx.credentials.oauthTokenData.access_token;
+  assert.notEqual(fresh, spent);
+  assert.equal(ctx.calls.length, 1);
+  assert.equal(ctx.calls[0].headers.Authorization, `Bearer ${fresh}`);
+});
+
+test('overlapping requests refresh a spent sign-in only once', async () => {
+  const ctx = context(data({ expired: true }));
+  await Promise.all([
+    controlPlaneRequest(ctx, management),
+    controlPlaneRequest(ctx, management),
+    controlPlaneRequest(ctx, { ...management, url: 'https://cluster.example/runtime-management/environments/test/status' }),
+  ]);
+  assert.equal(ctx.saved.length, 1);
+  const fresh = ctx.credentials.oauthTokenData.access_token;
+  assert.equal(ctx.calls.length, 3);
+  for (const call of ctx.calls) assert.equal(call.headers.Authorization, `Bearer ${fresh}`);
+});
+
+test('a refresh answered with the whole credential is read as well', async () => {
+  const ctx = context(data({ expired: true }));
+  const fresh = jwt({ sub: 'member', exp: Date.now() / 1000 + 3600 });
+  ctx.helpers.refreshOAuth2Token = async () => ({ oauthTokenData: { access_token: fresh } });
+  await controlPlaneRequest(ctx, management);
+  assert.equal(ctx.calls[0].headers.Authorization, `Bearer ${fresh}`);
+});
+
+test('a sign-in that cannot be refreshed asks to reconnect and sends no request', async () => {
+  const ctx = context(data({ expired: true }), { refresh: () => { throw new Error('refresh failed'); } });
+  await assert.rejects(controlPlaneRequest(ctx, management), /sign-in could not be refreshed.*reconnect.*Runs keep working/);
+  assert.deepEqual(ctx.calls, []);
+  assert.deepEqual(ctx.saved, []);
 });
 
 test('engine sends only the evaluation key and keeps non-auth headers', async () => {
@@ -166,13 +248,14 @@ test('engine sends only the evaluation key and keeps non-auth headers', async ()
   assert.equal(ctx.calls[0].disableFollowRedirect, true);
 });
 
-test('a missing key is created with the id token and saved immediately through OAuth refresh', async () => {
+test('a missing key is created with the access token and saved immediately through OAuth refresh', async () => {
   const ctx = context();
+  const bearer = ctx.credentials.oauthTokenData.access_token;
   await provisionKey(ctx, 'https://run.example', 'test', 'app');
   assert.equal(ctx.calls.length, 1);
   assert.equal(ctx.calls[0].method, 'POST');
   assert.equal(ctx.calls[0].url, 'https://cluster.example/runtime-management/environments/test/applications/app/keys');
-  assert.equal(ctx.calls[0].headers.Authorization, `Bearer ${ctx.credentials.oauthTokenData.id_token}`);
+  assert.equal(ctx.calls[0].headers.Authorization, `Bearer ${bearer}`);
   assert.deepEqual(ctx.calls[0].body, { reason: 'n8n node (sign in)', usedBy: 'n8n' });
   assert.equal(ctx.saved.length, 1);
   assert.equal(ctx.saved[0].leapter_eval_keys['test/app'].id, 'new-key-id');
@@ -181,9 +264,18 @@ test('a missing key is created with the id token and saved immediately through O
   }
 });
 
-test('an expired sign-in without a project key fails before any request or refresh', async () => {
+test('a spent sign-in is refreshed before a key is created', async () => {
   const ctx = context(data({ expired: true }));
-  await assert.rejects(node.execute.call(ctx), /Access to app needs a new sign-in: the Leapter sign-in is older than an hour\. Open the credential and reconnect\./);
+  const [[item]] = await node.execute.call(ctx);
+  assert.equal(item.json.result, 'ok');
+  const mints = ctx.calls.filter(({ url }) => url.endsWith('/keys'));
+  assert.equal(mints.length, 1);
+  assert.equal(mints[0].headers.Authorization, `Bearer ${ctx.credentials.oauthTokenData.access_token}`);
+});
+
+test('a sign-in that cannot be refreshed creates no key and asks to reconnect', async () => {
+  const ctx = context(data({ expired: true }), { refresh: () => { throw new Error('refresh failed'); } });
+  await assert.rejects(node.execute.call(ctx), /Access to app needs a new sign-in: the Leapter sign-in could not be refreshed\. Open the credential and reconnect\./);
   assert.deepEqual(ctx.calls, []);
   assert.deepEqual(ctx.saved, []);
 });
@@ -202,16 +294,16 @@ test('disconnect clears access to stored and cached keys and asks to connect wit
   }
 });
 
-test('expired sign-ins cannot list projects or blueprints and send no requests', async () => {
+test('sign-ins that cannot be refreshed block project and blueprint lists and send no requests', async () => {
   for (const method of [node.methods.listSearch.searchProjects, node.methods.loadOptions.getOperations]) {
-    const ctx = context(data({ expired: true }));
-    await assert.rejects(method.call(ctx), /The Leapter sign-in is older than an hour, so projects and blueprints cannot be listed\. Open the credential and reconnect\. Runs keep working\./);
+    const ctx = context(data({ expired: true }), { refresh: () => { throw new Error('refresh failed'); } });
+    await assert.rejects(method.call(ctx), /The Leapter sign-in could not be refreshed, so projects and blueprints cannot be listed\. Open the credential and reconnect\. Runs keep working\./);
     assert.deepEqual(ctx.calls, []);
     assert.deepEqual(ctx.saved, []);
   }
 });
 
-test('a run with a stored key is one engine request even after the id token expires', async () => {
+test('a run with a stored key is one engine request even after the sign-in expires', async () => {
   const ctx = context(data({ expired: true, keys: { 'test/app': key('app') } }));
   const [[item]] = await node.execute.call(ctx);
   assert.equal(item.json.result, 'ok');
@@ -222,11 +314,25 @@ test('a run with a stored key is one engine request even after the id token expi
   assert.deepEqual(ctx.saved, []);
 });
 
-test('the id token expiry check has a 60 second margin and safely rejects malformed tokens', () => {
-  for (const id_token of [undefined, '', 'malformed', 'x.invalid.y', jwt({}), jwt({ exp: 'later' }), jwt({ exp: Date.now() / 1000 + 59 })]) {
-    assert.equal(idTokenUsable({ id_token }), false);
+test('the access token expiry check has a 60 second margin and leaves unreadable tokens to the cluster', () => {
+  for (const access_token of [undefined, '', jwt({ exp: Date.now() / 1000 + 59 })]) {
+    assert.equal(accessTokenUsable({ access_token }), false);
   }
-  assert.equal(idTokenUsable({ id_token: jwt({ exp: Date.now() / 1000 + 61 }) }), true);
+  // Only an expiry this node can read may refuse a token. An opaque one is the cluster's to judge.
+  for (const access_token of ['opaque', 'x.invalid.y', jwt({}), jwt({ exp: 'later' }), jwt({ exp: Date.now() / 1000 + 61 })]) {
+    assert.equal(accessTokenUsable({ access_token }), true);
+  }
+});
+
+test('a sign-in is identified by its subject, so a refreshed access token keeps its key state', () => {
+  const credentials = data();
+  const state = oauthKeyState(credentials);
+  credentials.oauthTokenData.access_token = jwt({ ...claimsOf(credentials.oauthTokenData.id_token) });
+  assert.equal(oauthKeyState(credentials), state);
+  // Without a readable subject the token itself identifies the sign-in, so the queue still works.
+  const opaque = { ...credentials, oauthTokenData: { access_token: 'opaque' } };
+  assert.equal(oauthKeyState(opaque), oauthKeyState({ ...opaque }));
+  assert.notEqual(oauthKeyState(opaque), oauthKeyState({ ...credentials, oauthTokenData: { access_token: 'other' } }));
 });
 
 test('concurrent first uses mint once and stale copies preserve keys for other projects', async () => {
@@ -310,12 +416,12 @@ test('field loads show management failures during blueprint discovery as notices
   }
 });
 
-test('field loads show expired and disconnected sign-ins without making requests', async () => {
-  for (const [credentials, expected] of [
-    [data({ expired: true }), /older than an hour.*reconnect/],
-    [data({ oauthTokenData: undefined }), /not connected.*connect/],
+test('field loads show unrefreshable and disconnected sign-ins without making requests', async () => {
+  for (const [credentials, options, expected] of [
+    [data({ expired: true }), { refresh: () => { throw new Error('refresh failed'); } }, /could not be refreshed.*reconnect/],
+    [data({ oauthTokenData: undefined }), {}, /not connected.*connect/],
   ]) {
-    const ctx = context(credentials);
+    const ctx = context(credentials, options);
     const result = await node.methods.resourceMapping.getOperationFields.call(ctx);
     assert.deepEqual(result.fields, []);
     assert.match(result.emptyFieldsNotice, expected);
@@ -326,11 +432,14 @@ test('field loads show expired and disconnected sign-ins without making requests
 
 test('field loads show expiry between discovery and key creation without minting a key', async () => {
   const credentials = data();
-  const ctx = context(credentials, { answer: ({ url }) => {
-    assert.ok(url.endsWith('/status'));
-    credentials.oauthTokenData.id_token = jwt({ sub: 'expired-during-discovery', exp: 1 });
-    return { environments: [{ applications: [{ slug: 'app', callable: [{ id: 'blueprint' }] }] }] };
-  } });
+  const ctx = context(credentials, {
+    answer: ({ url }) => {
+      assert.ok(url.endsWith('/status'));
+      credentials.oauthTokenData.access_token = jwt({ sub: 'member', exp: 1 });
+      return { environments: [{ applications: [{ slug: 'app', callable: [{ id: 'blueprint' }] }] }] };
+    },
+    refresh: () => { throw new Error('refresh failed'); },
+  });
   const result = await node.methods.resourceMapping.getOperationFields.call(ctx);
   assert.deepEqual(result.fields, []);
   assert.match(result.emptyFieldsNotice, /Access to app needs a new sign-in.*reconnect/);

@@ -14,6 +14,10 @@ const CLIENT_ID = 'e97ead56-420a-4298-8784-ff4775034c7c';
 const connectionValue = (production: string, custom: string) =>
 	`={{ $self["showAdvanced"] === true ? ${custom} : "${production}" }}`;
 const signInServer = '($self["customSignInServer"] || "").trim().replace(/\\/+$/, "")';
+// A filled URL field wins. An empty one builds the URL from the sign-in server, with the path
+// Leapter Identity uses. A cluster with its own sign-in service answers on other paths.
+const signInUrl = (field: string, path: string) =>
+	`(($self["${field}"] || "").trim().replace(/\\/+$/, "") || ${signInServer} + "${path}")`;
 
 export class LeapterOAuth2Api implements ICredentialType {
 	name = 'leapterOAuth2Api';
@@ -75,6 +79,28 @@ export class LeapterOAuth2Api implements ICredentialType {
 			description: 'The public OAuth client identifier for this cluster',
 			displayOptions: { show: { showAdvanced: [true] } },
 		},
+		{
+			displayName: 'Authorization URL',
+			name: 'customAuthUrl',
+			type: 'string',
+			default: '',
+			placeholder: 'https://cluster.example.com/auth/authorize',
+			description:
+				'Where the sign-in starts. Leave empty to use the Sign-in Server with the Leapter Identity path /oauth/authorize. A cluster with its own sign-in service publishes this URL in its discovery document, .well-known/openid-configuration.',
+			hint: 'The sign-in server publishes it as authorization_endpoint. Fill both URL fields, or leave both empty.',
+			displayOptions: { show: { showAdvanced: [true] } },
+		},
+		{
+			displayName: 'Access Token URL',
+			name: 'customAccessTokenUrl',
+			type: 'string',
+			default: '',
+			placeholder: 'https://cluster.example.com/auth/token',
+			description:
+				'Where n8n exchanges the sign-in code for tokens. Leave empty to use the Sign-in Server with the Leapter Identity path /oauth/token. A cluster with its own sign-in service publishes this URL in its discovery document, .well-known/openid-configuration.',
+			hint: 'The sign-in server publishes it as token_endpoint. Fill both URL fields, or leave both empty.',
+			displayOptions: { show: { showAdvanced: [true] } },
+		},
 		{ displayName: 'Grant Type', name: 'grantType', type: 'hidden', default: 'pkce' },
 		{
 			displayName: 'Authorization URL',
@@ -82,14 +108,17 @@ export class LeapterOAuth2Api implements ICredentialType {
 			type: 'hidden',
 			default: connectionValue(
 				`${SIGN_IN_SERVER}/oauth/authorize`,
-				`${signInServer} + "/oauth/authorize"`,
+				signInUrl('customAuthUrl', '/oauth/authorize'),
 			),
 		},
 		{
 			displayName: 'Access Token URL',
 			name: 'accessTokenUrl',
 			type: 'hidden',
-			default: connectionValue(`${SIGN_IN_SERVER}/oauth/token`, `${signInServer} + "/oauth/token"`),
+			default: connectionValue(
+				`${SIGN_IN_SERVER}/oauth/token`,
+				signInUrl('customAccessTokenUrl', '/oauth/token'),
+			),
 		},
 		{
 			displayName: 'Client ID',
