@@ -2,10 +2,12 @@ import type { ICredentialDataDecryptedObject, IDataObject } from 'n8n-workflow';
 import { clusterBaseUrl } from './eval-keys';
 import type { EvalKeyMap } from './eval-keys';
 
-interface OAuthKeyState {
+export interface OAuthKeyState {
 	latest: EvalKeyMap;
 	unsaved: boolean;
 	queue: Promise<unknown>;
+	/** A refresh of this sign-in that is already running; joined instead of started again. */
+	refresh?: Promise<IDataObject>;
 }
 
 const states = new Map<string, OAuthKeyState>();
@@ -16,10 +18,10 @@ export function tokenData(credentials: ICredentialDataDecryptedObject): IDataObj
 
 /** Shared by provisioning and preAuthentication; never share keys between sign-ins or clusters. */
 export function oauthKeyState(credentials: ICredentialDataDecryptedObject): OAuthKeyState {
-	const token = tokenData(credentials).id_token;
+	const signIn = signInIdOf(tokenData(credentials));
 	const empty = (): OAuthKeyState => ({ latest: {}, unsaved: false, queue: Promise.resolve() });
-	if (typeof token !== 'string' || !token) return empty();
-	const id = `${clusterBaseUrl(credentials.clusterUrl)} ${token}`;
+	if (signIn === undefined) return empty();
+	const id = `${clusterBaseUrl(credentials.clusterUrl)} ${signIn}`;
 	let state = states.get(id);
 	if (!state) {
 		state = empty();
@@ -42,15 +44,46 @@ export function oauthKeys(credentials: ICredentialDataDecryptedObject): EvalKeyM
 	return keys;
 }
 
-/** The id token is not renewed by refresh. Leave a minute for clock skew and request time. */
-export function idTokenUsable(token: IDataObject): boolean {
-	if (typeof token.id_token !== 'string') return false;
+/** Claims of a JSON Web Token, or undefined when the value is not one. */
+function claimsOf(value: unknown): { exp?: unknown; sub?: unknown } | undefined {
+	if (typeof value !== 'string') return undefined;
+	const parts = value.split('.');
+	if (parts.length !== 3) return undefined;
 	try {
-		const parts = token.id_token.split('.');
-		if (parts.length !== 3) return false;
-		const { exp } = JSON.parse(Buffer.from(parts[1], 'base64url').toString()) as { exp?: number };
-		return typeof exp === 'number' && Number.isFinite(exp) && Date.now() / 1000 < exp - 60;
+		return JSON.parse(Buffer.from(parts[1], 'base64url').toString()) as {
+			exp?: unknown;
+			sub?: unknown;
+		};
 	} catch {
-		return false;
+		return undefined;
 	}
+}
+
+/**
+ * One sign-in, as the key of its state: the subject its tokens carry. A refresh replaces the
+ * access token and may replace the id token, but never the subject. Without a readable subject
+ * the tokens themselves name the sign-in, so the queue still serializes one person's requests.
+ */
+function signInIdOf(token: IDataObject): string | undefined {
+	const tokens = [token.access_token, token.id_token].filter(
+		(value): value is string => typeof value === 'string' && value !== '',
+	);
+	for (const value of tokens) {
+		const { sub } = claimsOf(value) ?? {};
+		if (typeof sub === 'string' && sub !== '') return sub;
+	}
+	return tokens.length > 0 ? tokens.join(' ') : undefined;
+}
+
+/**
+ * Whether the access token can still be presented to the control plane. It is the token the
+ * cluster takes: its audience is the cluster, and a cluster that runs its own sign-in service
+ * puts the caller's groups in it. A minute is left for clock skew and the request itself. Only
+ * an expiry this node can read may refuse a token; an opaque one is the cluster's to judge.
+ */
+export function accessTokenUsable(token: IDataObject): boolean {
+	if (typeof token.access_token !== 'string' || token.access_token === '') return false;
+	const { exp } = claimsOf(token.access_token) ?? {};
+	if (typeof exp !== 'number' || !Number.isFinite(exp)) return true;
+	return Date.now() / 1000 < exp - 60;
 }

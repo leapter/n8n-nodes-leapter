@@ -1,4 +1,5 @@
 import type {
+  IDataObject,
   IExecuteFunctions,
   ILoadOptionsFunctions,
   IHttpRequestOptions,
@@ -11,7 +12,12 @@ import {
   currentKeys,
   isSecureAddress,
 } from '../../credentials/eval-keys';
-import { idTokenUsable, oauthKeys, oauthKeyState, tokenData } from '../../credentials/oauth-keys';
+import {
+  accessTokenUsable,
+  oauthKeys,
+  oauthKeyState,
+  tokenData,
+} from '../../credentials/oauth-keys';
 
 type Context = IExecuteFunctions | ILoadOptionsFunctions;
 
@@ -99,21 +105,16 @@ async function provisionOAuthKey(
   const run = async () => {
     const project = `${environment}/${application}`;
     if (!oauthKeys(credentials)[project]) {
-      const token = tokenData(credentials);
-      if (!idTokenUsable(token)) {
-        throw new NodeOperationError(
-          ctx.getNode(),
-          token.id_token
-            ? `Access to ${application} needs a new sign-in: the Leapter sign-in is older than an hour. Open the credential and reconnect.`
-            : SIGN_IN_REQUIRED,
-        );
-      }
       const cluster = clusterBaseUrl(credentials.clusterUrl);
       assertHttps(ctx, cluster);
+      const bearer = await managementBearer(
+        ctx,
+        `Access to ${application} needs a new sign-in: the Leapter sign-in could not be refreshed. Open the credential and reconnect.`,
+      );
       const answer = (await oauthManagementRequest(ctx, {
         method: 'POST',
         url: `${cluster}/runtime-management/environments/${environment}/applications/${application}/keys`,
-        headers: { Authorization: `Bearer ${String(token.id_token)}` },
+        headers: { Authorization: `Bearer ${bearer}` },
         body: { reason: 'n8n node (sign in)', usedBy: 'n8n' },
         json: true,
       })) as { key: string; credential: { id: string } };
@@ -152,7 +153,41 @@ async function provisionOAuthKey(
   await result;
 }
 
-/** Management uses the id token; never let n8n substitute or refresh an access token on a 401. */
+/**
+ * The access token the control plane takes, refreshed first when it is spent.
+ *
+ * The cluster accepts the token whose audience is the cluster itself, and a cluster that runs its
+ * own sign-in service puts the caller's groups in that token too; an id token names the OAuth
+ * client instead and carries no groups. The node signs these requests itself, so n8n never
+ * substitutes a token or retries an engine 401 as an OAuth refresh.
+ *
+ * Such a token can be short-lived (ten minutes on a cluster's own sign-in service), and n8n
+ * refreshes none on its own, so a spent one is refreshed here. One refresh at a time per sign-in:
+ * a sign-in server may hand out a new refresh token with it, and parallel refreshes would race
+ * for the stored one.
+ */
+async function managementBearer(ctx: Context, unrefreshable: string): Promise<string> {
+  const credentials = await ctx.getCredentials('leapterOAuth2Api');
+  const token = tokenData(credentials);
+  if (accessTokenUsable(token)) return String(token.access_token);
+  if (typeof token.access_token !== 'string' || token.access_token === '') {
+    throw new NodeOperationError(ctx.getNode(), SIGN_IN_REQUIRED);
+  }
+  const state = oauthKeyState(credentials);
+  state.refresh ??= (
+    ctx.helpers.refreshOAuth2Token.call(ctx, 'leapterOAuth2Api') as Promise<IDataObject>
+  ).finally(() => {
+    state.refresh = undefined;
+  });
+  const refreshed = await state.refresh.catch(() => undefined);
+  // n8n answers with the new token data; read a whole credential too, should a version send one.
+  for (const answer of [refreshed, refreshed?.oauthTokenData as IDataObject | undefined]) {
+    if (answer !== undefined && accessTokenUsable(answer)) return String(answer.access_token);
+  }
+  throw new NodeOperationError(ctx.getNode(), unrefreshable);
+}
+
+/** Management carries the access token; never let n8n sign or retry these requests. */
 export async function controlPlaneRequest(
   ctx: Context,
   options: IHttpRequestOptions,
@@ -160,18 +195,13 @@ export async function controlPlaneRequest(
   if (credentialTypeOf(ctx) === 'leapterApi') {
     return await ctx.helpers.httpRequestWithAuthentication.call(ctx, 'leapterApi', options);
   }
-  const token = tokenData(await ctx.getCredentials('leapterOAuth2Api'));
-  if (!idTokenUsable(token)) {
-    throw new NodeOperationError(
-      ctx.getNode(),
-      token.id_token
-        ? 'The Leapter sign-in is older than an hour, so projects and blueprints cannot be listed. Open the credential and reconnect. Runs keep working.'
-        : SIGN_IN_REQUIRED,
-    );
-  }
+  const bearer = await managementBearer(
+    ctx,
+    'The Leapter sign-in could not be refreshed, so projects and blueprints cannot be listed. Open the credential and reconnect. Runs keep working.',
+  );
   return await oauthManagementRequest(ctx, {
     ...options,
-    headers: { ...withoutAuth(options.headers), Authorization: `Bearer ${String(token.id_token)}` },
+    headers: { ...withoutAuth(options.headers), Authorization: `Bearer ${bearer}` },
   });
 }
 
