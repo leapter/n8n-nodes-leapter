@@ -142,7 +142,8 @@ load_fields() {
 		-d "$(jq -nc --arg project "$ENVIRONMENT::$APPLICATION" --arg blueprint "$BLUEPRINT_ID" --arg credential "$1" \
 			'{nodeTypeAndVersion: {name: "CUSTOM.leapter", version: 1}, path: "parameters",
 				methodName: "getOperationFields",
-				currentNodeParameters: {project: {__rl: true, mode: "list", value: $project}, operation: $blueprint,
+				currentNodeParameters: {authentication: "serviceAccountKey",
+					project: {__rl: true, mode: "list", value: $project}, operation: $blueprint,
 					inputMode: "visual", parameters: {mappingMode: "defineBelow", value: null}},
 				credentials: {leapterApi: {id: $credential, name: $credential}}}')"
 }
