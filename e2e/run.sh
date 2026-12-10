@@ -158,7 +158,8 @@ load_fields() {
 		-d "$(jq -nc --arg project "$ENVIRONMENT::$APPLICATION" --arg blueprint "$1" --arg credential "$FIELDS_CREDENTIAL_ID" \
 			'{nodeTypeAndVersion: {name: "CUSTOM.leapter", version: 1}, path: "parameters",
 				methodName: "getOperationFields",
-				currentNodeParameters: {project: {__rl: true, mode: "list", value: $project}, operation: $blueprint, inputMode: "visual",
+				currentNodeParameters: {authentication: "serviceAccountKey",
+					project: {__rl: true, mode: "list", value: $project}, operation: $blueprint, inputMode: "visual",
 					parameters: {mappingMode: "defineBelow", value: null}},
 				credentials: {leapterApi: {id: $credential, name: "Leapter e2e fields"}}}')"
 }
