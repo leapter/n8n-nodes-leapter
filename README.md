@@ -238,10 +238,23 @@ With **Continue On Fail**, a failed item outputs `{ error, statusCode, ...body }
 
 ## Version history
 
+See [GitHub Releases](https://github.com/leapter/n8n-nodes-leapter/releases) for full release notes.
+
+### 0.2.0
+
+- **Breaking:** Switched to the Leapter Runtime Cluster. Workflows built with 0.1.x must be configured with a new credential.
+- Added **Service Account Key** authentication (for customer-hosted clusters) and **OAuth2** sign-in (n8n 2.27 or later)
+- Automatic per-project evaluation key creation and activation retries on first use
+- Multi-environment project discovery and AI Agent tool support (`usableAsTool`)
+
+### 0.1.4
+
+- Renamed package from `@leapter/n8n-nodes-leapter` to `n8n-nodes-leapter`
+
 ### 0.1.0
 
 - Initial release
-- Dynamic project and blueprint discovery
+- Dynamic project and Blueprint discovery
 - Visual and JSON input modes
 - Resource mapper for visual field mapping
 - Execution metadata with run ID and editor links
