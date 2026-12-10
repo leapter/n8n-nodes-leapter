@@ -80,13 +80,16 @@ interface Parameter {
   schema?: JSONSchema;
 }
 
+type ChoiceValue = string | number | boolean;
+
 interface JSONSchema {
   type?: string;
   format?: string;
   properties?: Record<string, JSONSchema>;
   required?: string[];
   items?: JSONSchema;
-  enum?: string[];
+  enum?: ChoiceValue[];
+  anyOf?: JSONSchema[];
   description?: string;
   $ref?: string;
 }
@@ -765,12 +768,14 @@ function operationFields(
 
       for (const [fieldName, fieldSchema] of Object.entries(properties)) {
         const resolvedField = resolveSchema(fieldSchema, spec);
-        const fieldDisplayName = resolvedField.description
-          ? `${fieldName} - ${resolvedField.description}`
-          : fieldName;
+        // The cluster describes a list on its items, where it also names the allowed values.
+        const description =
+          resolvedField.description ??
+          (resolvedField.items && resolveSchema(resolvedField.items, spec).description);
+        const fieldDisplayName = description ? `${fieldName} - ${description}` : fieldName;
 
-        // Handle enum types
-        if (resolvedField.enum) {
+        const choices = choiceValues(resolvedField, spec);
+        if (choices) {
           fields.push({
             id: `body.${fieldName}`,
             displayName: fieldDisplayName,
@@ -778,8 +783,8 @@ function operationFields(
             defaultMatch: false,
             display: true,
             type: 'options',
-            options: resolvedField.enum.map((value) => ({
-              name: value,
+            options: choices.map((value) => ({
+              name: String(value),
               value: value,
             })),
             canBeUsedToMatch: false,
@@ -905,6 +910,23 @@ function resolveSchema(schema: JSONSchema, spec: OpenAPISpec): JSONSchema {
   }
 
   return schema;
+}
+
+/**
+ * The fixed values of a choice input, or undefined for any other input. The cluster writes a text
+ * choice as `enum` and a number choice as nested `anyOf` with one single-value `enum` per leaf.
+ */
+function choiceValues(schema: JSONSchema, spec: OpenAPISpec): ChoiceValue[] | undefined {
+  const resolved = resolveSchema(schema, spec);
+  if (resolved.enum) return resolved.enum;
+  if (!resolved.anyOf?.length) return undefined;
+  const values: ChoiceValue[] = [];
+  for (const branch of resolved.anyOf) {
+    const inner = choiceValues(branch, spec);
+    if (!inner) return undefined;
+    values.push(...inner);
+  }
+  return values;
 }
 
 /**
