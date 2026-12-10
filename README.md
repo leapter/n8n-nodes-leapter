@@ -8,6 +8,7 @@ Leapter is a decision logic platform: business rules live as visual, versioned *
 
 ## Table of Contents
 
+- [Why Use This Node](#why-use-this-node)
 - [Installation](#installation)
 - [Development Setup](#development-setup)
 - [Operations](#operations)
@@ -16,6 +17,15 @@ Leapter is a decision logic platform: business rules live as visual, versioned *
 - [Usage](#usage)
 - [Resources](#resources)
 - [Version history](#version-history)
+
+## Why Use This Node
+
+The Leapter node is the easiest, most reliable way to run Leapter Blueprints from n8n, without wiring up REST URLs, evaluation keys, or JSON schemas by hand:
+
+- **Automatic evaluation keys**: Sign in once with OAuth2 (or a Service Account Key on a customer-hosted cluster). The node creates and stores each project's evaluation key on first use, waits for new keys or deploys to become active, and, with a Service Account Key, replaces a revoked evaluation key automatically.
+- **Discovery and visual field mapping**: Pick projects and public Blueprints from lists instead of copying run URLs and IDs. Input fields, types, descriptions, required flags, and enums come straight from each Blueprint's OpenAPI specification, and storing the Blueprint's ID keeps workflows working when a Blueprint is renamed.
+- **AI Agent tool support**: Attach the node to an n8n AI Agent as a tool. Project and Blueprint stay fixed in the node configuration while the model fills typed inputs via `$fromAI(...)`. To let an agent choose across all Blueprints of an application instead, connect Leapter's [MCP endpoint](https://docs.leapter.com/rc/user-guide/connect-mcp).
+- **Traceability and readable errors**: Each run sends n8n's execution ID as `X-Correlation-Id` (searchable under **Runs** in the Admin UI), returns `_metadata.runId` with the output, and turns validation errors, rate limits, and Blueprint exceptions into clear messages.
 
 ## Installation
 
