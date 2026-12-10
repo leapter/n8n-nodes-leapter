@@ -45,7 +45,10 @@ function context(credentials = data(), { authentication = 'oAuth2', answer, refr
   const parameters = { authentication, project: 'test::app', operation: 'blueprint', inputMode: 'json', parametersJson: '{}' };
   const ctx = {
     calls, saved, credentials,
-    getNode: () => ({ name: 'Leapter', type: 'CUSTOM.leapter', typeVersion: 1, position: [0, 0], parameters }),
+    getNode: () => ({
+      name: 'Leapter', type: 'CUSTOM.leapter', typeVersion: 1, position: [0, 0], parameters,
+      credentials: { leapterOAuth2Api: { id: 'credential', name: 'Leapter (Ada)' } },
+    }),
     async getCredentials(type) {
       assert.equal(type, authentication === 'oAuth2' ? 'leapterOAuth2Api' : 'leapterApi');
       return credentials;
@@ -82,85 +85,96 @@ function context(credentials = data(), { authentication = 'oAuth2', answer, refr
 const management = { method: 'GET', url: 'https://cluster.example/runtime-management/environments' };
 const engine = { method: 'GET', url: 'https://run.example/runtime/api/v1/test/app/openapi' };
 
-test('sign-in defaults to the public n8n client and hosted cluster', () => {
+test('by default the credential signs in at the hosted cluster and asks only for the Client ID', () => {
   assert.equal(property('stage'), undefined);
   assert.equal(property('showAdvanced').default, false);
+  // Leapter Server and Client ID are always shown; the Client ID has no shared default.
+  assert.equal(property('customClusterUrl').displayOptions, undefined);
+  assert.equal(property('customClientId').displayOptions, undefined);
+  assert.equal(property('customClientId').default, '');
+  assert.equal(property('customClientId').required, true);
   const defaults = Object.fromEntries(credential.properties.map(({ name, default: value }) => [name, value]));
   for (const fields of [{}, defaults]) {
     assert.equal(derive('clusterUrl', fields), 'https://runtime.leapter.com');
     assert.equal(derive('runUrl', fields), '');
-    assert.equal(derive('clientId', fields), 'e97ead56-420a-4298-8784-ff4775034c7c');
-    assert.equal(derive('authUrl', fields), 'https://yyahhgbxjvmqtdbgqgiy.supabase.co/auth/v1/oauth/authorize');
-    assert.equal(derive('accessTokenUrl', fields), 'https://yyahhgbxjvmqtdbgqgiy.supabase.co/auth/v1/oauth/token');
+    assert.equal(derive('clientId', fields), '');
+    assert.equal(derive('authUrl', fields), 'https://runtime.leapter.com/auth/authorize');
+    assert.equal(derive('accessTokenUrl', fields), 'https://runtime.leapter.com/auth/token');
   }
 });
 
-test('custom server settings survive n8n credential save and derive all addresses and client id', () => {
-  const fields = {
-    showAdvanced: true,
-    customClusterUrl: 'https://cluster.example', customRunUrl: 'https://run.example',
-    customSignInServer: ' https://identity.example/auth/v1/ ', customClientId: ' custom-client ',
-  };
-  // Match the credential editor's save, including its removal of non-displayed fields.
+test('a SaaS user enters only the Client ID, and it survives n8n credential save', () => {
+  const fields = { customClientId: ' int_abc ' };
   const saved = NodeHelpers.getNodeParameters(credential.properties, fields, false, false, null, null);
   assert.deepEqual(saved, fields);
   for (const values of [fields, saved]) {
-    assert.equal(derive('clusterUrl', values), fields.customClusterUrl);
-    assert.equal(derive('runUrl', values), fields.customRunUrl);
-    assert.equal(derive('clientId', values), 'custom-client');
-    assert.equal(derive('authUrl', values), 'https://identity.example/auth/v1/oauth/authorize');
-    assert.equal(derive('accessTokenUrl', values), 'https://identity.example/auth/v1/oauth/token');
+    assert.equal(derive('clientId', values), 'int_abc');
+    assert.equal(derive('clusterUrl', values), 'https://runtime.leapter.com');
+    assert.equal(derive('authUrl', values), 'https://runtime.leapter.com/auth/authorize');
+    assert.equal(derive('accessTokenUrl', values), 'https://runtime.leapter.com/auth/token');
   }
-  assert.equal(derive('runUrl', { ...fields, customRunUrl: undefined }), '');
-  const customFields = credential.properties.filter((entry) => entry.displayOptions?.show?.showAdvanced?.includes(true));
-  assert.equal(customFields.length, 6);
 });
 
-test('the sign-in URLs are fields and fall back to the Leapter Identity paths', () => {
-  const base = { showAdvanced: true, customSignInServer: 'https://identity.example/auth/v1' };
-  // An empty field keeps the sign-in server with the path Leapter Identity uses.
-  for (const empty of [{}, { customAuthUrl: '', customAccessTokenUrl: '' }]) {
-    const fields = { ...base, ...empty };
-    assert.equal(derive('authUrl', fields), 'https://identity.example/auth/v1/oauth/authorize');
-    assert.equal(derive('accessTokenUrl', fields), 'https://identity.example/auth/v1/oauth/token');
+test("another cluster's sign-in is derived from its Leapter Server", () => {
+  const fields = { customClusterUrl: ' https://cluster.example/ ', customClientId: 'int_abc' };
+  const saved = NodeHelpers.getNodeParameters(credential.properties, fields, false, false, null, null);
+  assert.deepEqual(saved, fields);
+  for (const values of [fields, saved]) {
+    assert.equal(derive('clusterUrl', values), 'https://cluster.example');
+    assert.equal(derive('runUrl', values), '');
+    assert.equal(derive('authUrl', values), 'https://cluster.example/auth/authorize');
+    assert.equal(derive('accessTokenUrl', values), 'https://cluster.example/auth/token');
   }
-  // A cluster with its own sign-in service answers on other paths.
-  const broker = {
-    ...base,
-    customAuthUrl: 'https://cluster.example/auth/authorize',
-    customAccessTokenUrl: 'https://cluster.example/auth/token',
+});
+
+test('advanced settings override the run address, the sign-in server and each sign-in URL', () => {
+  const base = {
+    showAdvanced: true, customClusterUrl: 'https://cluster.example', customClientId: 'int_abc',
+    customRunUrl: 'https://run.example', customSignInServer: ' https://identity.example/auth/v1/ ',
   };
-  const saved = NodeHelpers.getNodeParameters(credential.properties, broker, false, false, null, null);
-  assert.deepEqual(saved, broker);
-  for (const values of [broker, saved]) {
-    assert.equal(derive('authUrl', values), broker.customAuthUrl);
-    assert.equal(derive('accessTokenUrl', values), broker.customAccessTokenUrl);
+  // Match the credential editor's save, including its removal of non-displayed fields.
+  const saved = NodeHelpers.getNodeParameters(credential.properties, base, false, false, null, null);
+  assert.deepEqual(saved, base);
+  for (const values of [base, saved]) {
+    assert.equal(derive('runUrl', values), 'https://run.example');
+    // An empty URL field takes the sign-in server with the path of the cluster's sign-in service.
+    assert.equal(derive('authUrl', values), 'https://identity.example/auth/v1/authorize');
+    assert.equal(derive('accessTokenUrl', values), 'https://identity.example/auth/v1/token');
   }
-  // Spaces and trailing slashes are trimmed, as for the sign-in server.
-  const untidy = {
+  // A filled URL field wins; spaces and trailing slashes are trimmed.
+  const urls = {
     ...base,
-    customAuthUrl: ' https://cluster.example/auth/authorize/ ',
-    customAccessTokenUrl: ' https://cluster.example/auth/token// ',
+    customAuthUrl: ' https://identity.example/oauth/authorize/ ',
+    customAccessTokenUrl: ' https://identity.example/oauth/token// ',
   };
-  assert.equal(derive('authUrl', untidy), 'https://cluster.example/auth/authorize');
-  assert.equal(derive('accessTokenUrl', untidy), 'https://cluster.example/auth/token');
+  assert.equal(derive('authUrl', urls), 'https://identity.example/oauth/authorize');
+  assert.equal(derive('accessTokenUrl', urls), 'https://identity.example/oauth/token');
   // Each field stands alone: one filled field does not change the other.
-  assert.equal(derive('accessTokenUrl', { ...base, customAuthUrl: broker.customAuthUrl }), 'https://identity.example/auth/v1/oauth/token');
+  assert.equal(
+    derive('accessTokenUrl', { ...base, customAuthUrl: urls.customAuthUrl }),
+    'https://identity.example/auth/v1/token',
+  );
+  const advanced = credential.properties.filter((entry) => entry.displayOptions?.show?.showAdvanced?.includes(true));
+  assert.deepEqual(advanced.map(({ name }) => name), [
+    'customRunUrl', 'customSignInServer', 'customAuthUrl', 'customAccessTokenUrl',
+  ]);
 });
 
-test('turning off custom server selects hosted settings before and after n8n saves', () => {
+test('turning off advanced settings drops the overrides before and after n8n saves', () => {
+  const plain = { customClusterUrl: 'https://cluster.example', customClientId: 'int_abc' };
   const fields = {
+    ...plain,
     showAdvanced: false,
-    customClusterUrl: 'https://cluster.example', customRunUrl: 'https://run.example',
-    customSignInServer: 'https://identity.example/auth/v1', customClientId: 'custom-client',
-    customAuthUrl: 'https://cluster.example/auth/authorize',
-    customAccessTokenUrl: 'https://cluster.example/auth/token',
+    customRunUrl: 'https://run.example',
+    customSignInServer: 'https://identity.example/auth/v1',
+    customAuthUrl: 'https://identity.example/oauth/authorize',
+    customAccessTokenUrl: 'https://identity.example/oauth/token',
   };
   const saved = NodeHelpers.getNodeParameters(credential.properties, fields, false, false, null, null);
-  assert.deepEqual(saved, {});
+  assert.deepEqual(saved, plain);
   for (const name of ['clusterUrl', 'runUrl', 'clientId', 'authUrl', 'accessTokenUrl']) {
-    assert.equal(derive(name, fields), derive(name, {}));
-    assert.equal(derive(name, saved), derive(name, {}));
+    assert.equal(derive(name, fields), derive(name, plain));
+    assert.equal(derive(name, saved), derive(name, plain));
   }
 });
 
@@ -256,11 +270,27 @@ test('a missing key is created with the access token and saved immediately throu
   assert.equal(ctx.calls[0].method, 'POST');
   assert.equal(ctx.calls[0].url, 'https://cluster.example/runtime-management/environments/test/applications/app/keys');
   assert.equal(ctx.calls[0].headers.Authorization, `Bearer ${bearer}`);
-  assert.deepEqual(ctx.calls[0].body, { reason: 'n8n node (sign in)', usedBy: 'n8n' });
+  assert.deepEqual(ctx.calls[0].body, { reason: 'n8n node (sign in)', usedBy: 'n8n: Leapter (Ada)' });
   assert.equal(ctx.saved.length, 1);
   assert.equal(ctx.saved[0].leapter_eval_keys['test/app'].id, 'new-key-id');
   for (const name of ['access_token', 'refresh_token', 'id_token']) {
     assert.equal(ctx.saved[0][name], ctx.credentials.oauthTokenData[name]);
+  }
+});
+
+test('a key is named after the credential on one line of at most 64 characters', async () => {
+  for (const [name, expected] of [
+    [undefined, 'n8n'],
+    ['  ', 'n8n'],
+    ['Line\nbreak here', 'n8n: Line break here'],
+    ['x'.repeat(80), `n8n: ${'x'.repeat(59)}`],
+    ['😀'.repeat(70), `n8n: ${'😀'.repeat(59)}`],
+  ]) {
+    const ctx = context();
+    const getNode = ctx.getNode;
+    ctx.getNode = () => ({ ...getNode(), credentials: { leapterOAuth2Api: { id: 'credential', name } } });
+    await provisionKey(ctx, 'https://run.example', 'test', 'app');
+    assert.equal(ctx.calls[0].body.usedBy, expected);
   }
 });
 

@@ -137,23 +137,24 @@ Both credentials create and store a project's evaluation key on first use. Runs 
 
 ### OAuth2 Sign-in
 
-This is the way to connect on the Leapter SaaS cluster, and it works on a customer cluster too.
+This is the way to connect on the Leapter SaaS cluster and on a customer cluster with its own sign-in service.
 
-1. For **Leapter SaaS**, send Leapter your n8n credential's **OAuth Redirect URL** to enable sign-in. For **self-hosted Leapter**, ask your administrator to register this URL with your sign-in server. The consent page shows **Leapter for n8n**.
-2. Select **OAuth2** in the Leapter node and create a **Leapter OAuth2 API** credential.
-3. The hosted Leapter settings are already configured. For another cluster, turn on **Advanced Settings** and enter the fields below. Turning it off switches back to hosted Leapter and clears custom settings when saved.
+1. Select **OAuth2** in the Leapter node and create a **Leapter OAuth2 API** credential. Copy its **OAuth Redirect URL**.
+2. Open your cluster's page **Integration clients** at `<Leapter Server>/auth/clients/` (Leapter SaaS: `https://runtime.leapter.com/auth/clients/`), sign in, add a client with that redirect URL, and copy its **Client ID**.
+3. Paste the **Client ID**. On Leapter SaaS, keep the default **Leapter Server**; for another cluster, enter its address.
 4. Click **Connect**, sign in, and allow access. Then pick a project and Blueprint in the node.
 
-| Custom server field | Value |
-|-------------|-------|
-| Leapter Server | Your Runtime Cluster's address |
-| Run Address | Where the cluster answers runs; leave empty to use the Leapter Server |
-| Sign-in Server | From your Leapter administrator |
-| Client ID | From your Leapter administrator |
-| Authorization URL | Where the sign-in starts; leave empty for `<sign-in server>/oauth/authorize` |
-| Access Token URL | Where n8n exchanges the sign-in code for tokens; leave empty for `<sign-in server>/oauth/token` |
+| Field | Value | Required |
+|-------|-------|----------|
+| Leapter Server | Your Runtime Cluster's address. Default `https://runtime.leapter.com` (Leapter SaaS) | Yes |
+| Client ID | From the page **Integration clients** | Yes |
+| Advanced Settings | Shows the override fields below | No |
+| Run Address | Where the cluster answers runs; leave empty to use the Leapter Server | No |
+| Sign-in Server | Leave empty for the cluster's own sign-in service, `<Leapter Server>/auth` | No |
+| Authorization URL | Leave empty for `<sign-in server>/authorize` | No |
+| Access Token URL | Leave empty for `<sign-in server>/token` | No |
 
-A cluster that runs its own sign-in service may answer on other paths, such as `https://cluster.example.com/auth/authorize` and `https://cluster.example.com/auth/token`. The sign-in server publishes both URLs at `<sign-in server>/.well-known/openid-configuration`, as `authorization_endpoint` and `token_endpoint`. Fill both fields or leave both empty.
+The sign-in server publishes both URLs at `<sign-in server>/.well-known/openid-configuration`, as `authorization_endpoint` and `token_endpoint`. Fill the override fields only for a sign-in server that answers elsewhere. A cluster without its own sign-in service answers `<Leapter Server>/auth/clients/` with `404`; use the Service Account Key there.
 
 The sign-in uses OAuth2 with PKCE and the `openid email profile` scopes. Management calls send your access token: its audience is the cluster, and a cluster with its own sign-in service puts your group memberships in it. A spent access token is refreshed before the call, so lists keep working during a long editor session; some clusters issue tokens that last only ten minutes. When the refresh fails, listing projects or Blueprints and granting access to another project needs **Reconnect** (called **Switch account** in some n8n versions). Runs for projects with stored evaluation keys keep working, including after an n8n restart. Reconnecting preserves those keys.
 

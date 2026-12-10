@@ -23,6 +23,9 @@ type Context = IExecuteFunctions | ILoadOptionsFunctions;
 
 const SIGN_IN_REQUIRED = 'The Leapter credential is not connected. Open the credential and connect.';
 
+/** Longest `usedBy` the cluster takes, in characters */
+const MAX_USED_BY_LENGTH = 64;
+
 /** Read the saved option directly: older workflows have no authentication parameter. */
 export function credentialTypeOf(ctx: Context): 'leapterApi' | 'leapterOAuth2Api' {
   return ctx.getNode().parameters.authentication === 'oAuth2' ? 'leapterOAuth2Api' : 'leapterApi';
@@ -115,7 +118,7 @@ async function provisionOAuthKey(
         method: 'POST',
         url: `${cluster}/runtime-management/environments/${environment}/applications/${application}/keys`,
         headers: { Authorization: `Bearer ${bearer}` },
-        body: { reason: 'n8n node (sign in)', usedBy: 'n8n' },
+        body: { reason: 'n8n node (sign in)', usedBy: usedByOf(ctx) },
         json: true,
       })) as { key: string; credential: { id: string } };
       state.latest[project] = {
@@ -151,6 +154,17 @@ async function provisionOAuthKey(
   const result = state.queue.then(run, run);
   state.queue = result.catch(() => undefined);
   await result;
+}
+
+/**
+ * The label of an OAuth key in the cluster's key list: `n8n: <credential name>`, so keys of two
+ * credentials can be told apart. One line of at most 64 characters, as the cluster requires.
+ */
+function usedByOf(ctx: Context): string {
+  const name = String(ctx.getNode().credentials?.leapterOAuth2Api?.name ?? '')
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
+    .trim();
+  return name ? [...`n8n: ${name}`].slice(0, MAX_USED_BY_LENGTH).join('').trim() : 'n8n';
 }
 
 /**
@@ -217,13 +231,13 @@ async function oauthManagementRequest(
     let message: string;
     if (answer?.status === 401) {
       message =
-        'The cluster rejected the Leapter sign-in. Open the credential and reconnect. For a custom installation, check Sign-in Server and Client ID under Advanced Settings.';
+        'The cluster rejected the Leapter sign-in. Open the credential, check Leapter Server and Client ID, and reconnect.';
     } else if (answer?.status === 403) {
       message =
         'The cluster refused the signed-in account. Check its access to this environment; creating project access keys requires the operator role.';
     } else if (answer?.status === 404) {
       message =
-        'The cluster could not find the requested environment, project or management endpoint. Check the selected project and Leapter Server under Advanced Settings.';
+        'The cluster could not find the requested environment, project or management endpoint. Check the selected project and the Leapter Server of the credential.';
     } else {
       message = answer
         ? describeClusterError(answer.status, answer.body, answer.headers)

@@ -214,7 +214,7 @@ test("a blueprint's inputs become fields of the matching type", async () => {
   ]);
 });
 
-test('an input with fixed values becomes a dropdown, a list a JSON text field with an example', async () => {
+test('an input with fixed values becomes a dropdown, a list an array field without a made-up default', async () => {
   const fields = await fieldsOf(
     documentWith({
       properties: {
@@ -232,9 +232,9 @@ test('an input with fixed values becomes a dropdown, a list a JSON text field wi
         { name: 'high', value: 'high' },
       ],
     }),
-    field('body.tags', 'tags - Labels (JSON array)', 'string', { defaultValue: '["value1", "value2"]' }),
-    field('body.counts', 'counts (JSON array)', 'string', { defaultValue: '[1, 2, 3]' }),
-    field('body.anything', 'anything (JSON array)', 'string', { defaultValue: '["value1", "value2"]' }),
+    field('body.tags', 'tags - Labels', 'array'),
+    field('body.counts', 'counts', 'array'),
+    field('body.anything', 'anything', 'array'),
   ]);
 });
 
@@ -313,6 +313,49 @@ test('a Visual Mapping run sends the mapped fields, lists and objects parsed fro
   });
   assert.equal(sent.headers['X-Correlation-Id'], 'execution-1');
   assert.deepEqual(item.pairedItem, { item: 0 });
+});
+
+// A Visual Mapping run whose body the test reads back
+async function sentBody(mapping, json = {}) {
+  let sent;
+  const ctx = context({
+    parameters: { inputMode: 'visual', parameters: mapping },
+    items: [{ json }],
+    answer: (options) => {
+      sent = options;
+      return ran();
+    },
+  });
+  await node.execute.call(ctx);
+  return sent.body;
+}
+
+test('Map Automatically sends the input fields named like a blueprint input, and nothing else', async () => {
+  const body = await sentBody(
+    {
+      mappingMode: 'autoMapInputData',
+      value: null,
+      schema: [{ id: 'body.positionen' }, { id: 'body.name' }, { id: '__leapter_no_inputs' }],
+    },
+    { positionen: [1, 2], name: 'Acme', other: true, __leapter_no_inputs: 'x' },
+  );
+  assert.deepEqual(body, { positionen: [1, 2], name: 'Acme' });
+});
+
+test("Map Automatically keeps an item's string a string, even when it looks like JSON", async () => {
+  const body = await sentBody(
+    { mappingMode: 'autoMapInputData', value: null, schema: [{ id: 'body.note' }] },
+    { note: '["draft"]' },
+  );
+  assert.deepEqual(body, { note: '["draft"]' });
+});
+
+test('mapped list inputs are sent as arrays, from JSON text (as 0.2.0 saved them) or an array', async () => {
+  const body = await sentBody({
+    mappingMode: 'defineBelow',
+    value: { 'body.saved': '[1, 2, 3]', 'body.mapped': ['a'] },
+  });
+  assert.deepEqual(body, { saved: [1, 2, 3], mapped: ['a'] });
 });
 
 test('a Visual Mapping run of a blueprint without inputs sends an empty body', async () => {
