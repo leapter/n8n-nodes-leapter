@@ -8,16 +8,15 @@ import type {
 import { DEFAULT_CLUSTER_URL } from './eval-keys';
 import { oauthKeys, tokenData } from './oauth-keys';
 
-// Public sign-in defaults for hosted Leapter and its dedicated n8n OAuth client.
-const SIGN_IN_SERVER = 'https://yyahhgbxjvmqtdbgqgiy.supabase.co/auth/v1';
-const CLIENT_ID = 'e97ead56-420a-4298-8784-ff4775034c7c';
-const connectionValue = (production: string, custom: string) =>
-	`={{ $self["showAdvanced"] === true ? ${custom} : "${production}" }}`;
-const signInServer = '($self["customSignInServer"] || "").trim().replace(/\\/+$/, "")';
-// A filled URL field wins. An empty one builds the URL from the sign-in server, with the path
-// Leapter Identity uses. A cluster with its own sign-in service answers on other paths.
+// Every address derives from the Leapter Server: a cluster runs its own sign-in service at
+// `<Leapter Server>/auth`, which answers on `/authorize` and `/token`. Advanced Settings override
+// the run address, the sign-in server and each sign-in URL; turned off, the overrides do not count.
+const tidy = (field: string) => `($self["${field}"] || "").trim().replace(/\\/+$/, "")`;
+const advanced = (field: string) => `($self["showAdvanced"] === true ? ${tidy(field)} : "")`;
+const server = `(${tidy('customClusterUrl')} || "${DEFAULT_CLUSTER_URL}")`;
+const signInServer = `(${advanced('customSignInServer')} || ${server} + "/auth")`;
 const signInUrl = (field: string, path: string) =>
-	`(($self["${field}"] || "").trim().replace(/\\/+$/, "") || ${signInServer} + "${path}")`;
+	`={{ ${advanced(field)} || ${signInServer} + "${path}" }}`;
 
 export class LeapterOAuth2Api implements ICredentialType {
 	name = 'leapterOAuth2Api';
@@ -29,18 +28,10 @@ export class LeapterOAuth2Api implements ICredentialType {
 	properties: INodeProperties[] = [
 		{
 			displayName:
-				'For Leapter SaaS, send Leapter the OAuth Redirect URL above to enable sign-in. For self-hosted Leapter, ask your administrator to register this URL with your sign-in server. Alternatively, use Service Account Key.',
+				"Create a Client ID for the OAuth Redirect URL above on your cluster's page Integration clients: the Leapter Server address plus /auth/clients/, for Leapter SaaS https://runtime.leapter.com/auth/clients/. Paste it below. A cluster without its own sign-in service answers that page with 404: use Service Account Key there.",
 			name: 'registrationNotice',
 			type: 'notice',
 			default: '',
-		},
-		{
-			displayName: 'Advanced Settings',
-			name: 'showAdvanced',
-			type: 'boolean',
-			default: false,
-			description:
-				'Whether to configure server and sign-in settings for another Leapter installation. Turning this off resets them to hosted Leapter when saved.',
 		},
 		{
 			displayName: 'Leapter Server',
@@ -48,8 +39,26 @@ export class LeapterOAuth2Api implements ICredentialType {
 			type: 'string',
 			default: DEFAULT_CLUSTER_URL,
 			required: true,
-			description: 'The Leapter Runtime Cluster. Only change for self-hosted clusters or development.',
-			displayOptions: { show: { showAdvanced: [true] } },
+			description:
+				'The Leapter Runtime Cluster: the Admin UI address without /runtime-management/ui. Keep the default for Leapter SaaS.',
+		},
+		{
+			displayName: 'Client ID',
+			name: 'customClientId',
+			type: 'string',
+			default: '',
+			required: true,
+			placeholder: 'int_…',
+			description:
+				"The Client ID of your integration client, from the cluster's page Integration clients",
+		},
+		{
+			displayName: 'Advanced Settings',
+			name: 'showAdvanced',
+			type: 'boolean',
+			default: false,
+			description:
+				'Whether to override the run address or the sign-in service. Turning this off clears the overrides when saved.',
 		},
 		{
 			displayName: 'Run Address',
@@ -64,19 +73,10 @@ export class LeapterOAuth2Api implements ICredentialType {
 			displayName: 'Sign-in Server',
 			name: 'customSignInServer',
 			type: 'string',
-			default: SIGN_IN_SERVER,
-			required: true,
-			description: 'The identity provider used to sign in to this cluster',
-			hint: "Ask your Leapter administrator for the Sign-in Server and the Client ID of the cluster's n8n sign-in client.",
-			displayOptions: { show: { showAdvanced: [true] } },
-		},
-		{
-			displayName: 'Client ID',
-			name: 'customClientId',
-			type: 'string',
-			default: CLIENT_ID,
-			required: true,
-			description: 'The public OAuth client identifier for this cluster',
+			default: '',
+			placeholder: 'Leapter Server + /auth',
+			description:
+				"The sign-in service of the cluster. Leave empty to use the cluster's own, at the Leapter Server plus /auth.",
 			displayOptions: { show: { showAdvanced: [true] } },
 		},
 		{
@@ -84,10 +84,9 @@ export class LeapterOAuth2Api implements ICredentialType {
 			name: 'customAuthUrl',
 			type: 'string',
 			default: '',
-			placeholder: 'https://cluster.example.com/auth/authorize',
+			placeholder: 'Sign-in Server + /authorize',
 			description:
-				'Where the sign-in starts. Leave empty to use the Sign-in Server with the Leapter Identity path /oauth/authorize. A cluster with its own sign-in service publishes this URL in its discovery document, .well-known/openid-configuration.',
-			hint: 'The sign-in server publishes it as authorization_endpoint. Fill both URL fields, or leave both empty.',
+				'Where the sign-in starts. Leave empty to use the Sign-in Server plus /authorize. A sign-in server publishes it in .well-known/openid-configuration as authorization_endpoint.',
 			displayOptions: { show: { showAdvanced: [true] } },
 		},
 		{
@@ -95,10 +94,9 @@ export class LeapterOAuth2Api implements ICredentialType {
 			name: 'customAccessTokenUrl',
 			type: 'string',
 			default: '',
-			placeholder: 'https://cluster.example.com/auth/token',
+			placeholder: 'Sign-in Server + /token',
 			description:
-				'Where n8n exchanges the sign-in code for tokens. Leave empty to use the Sign-in Server with the Leapter Identity path /oauth/token. A cluster with its own sign-in service publishes this URL in its discovery document, .well-known/openid-configuration.',
-			hint: 'The sign-in server publishes it as token_endpoint. Fill both URL fields, or leave both empty.',
+				'Where n8n exchanges the sign-in code for tokens. Leave empty to use the Sign-in Server plus /token. A sign-in server publishes it in .well-known/openid-configuration as token_endpoint.',
 			displayOptions: { show: { showAdvanced: [true] } },
 		},
 		{ displayName: 'Grant Type', name: 'grantType', type: 'hidden', default: 'pkce' },
@@ -106,25 +104,19 @@ export class LeapterOAuth2Api implements ICredentialType {
 			displayName: 'Authorization URL',
 			name: 'authUrl',
 			type: 'hidden',
-			default: connectionValue(
-				`${SIGN_IN_SERVER}/oauth/authorize`,
-				signInUrl('customAuthUrl', '/oauth/authorize'),
-			),
+			default: signInUrl('customAuthUrl', '/authorize'),
 		},
 		{
 			displayName: 'Access Token URL',
 			name: 'accessTokenUrl',
 			type: 'hidden',
-			default: connectionValue(
-				`${SIGN_IN_SERVER}/oauth/token`,
-				signInUrl('customAccessTokenUrl', '/oauth/token'),
-			),
+			default: signInUrl('customAccessTokenUrl', '/token'),
 		},
 		{
 			displayName: 'Client ID',
 			name: 'clientId',
 			type: 'hidden',
-			default: connectionValue(CLIENT_ID, '($self["customClientId"] || "").trim()'),
+			default: '={{ ($self["customClientId"] || "").trim() }}',
 		},
 		{
 			displayName: 'Client Secret',
@@ -145,13 +137,13 @@ export class LeapterOAuth2Api implements ICredentialType {
 			displayName: 'Leapter Server',
 			name: 'clusterUrl',
 			type: 'hidden',
-			default: connectionValue(DEFAULT_CLUSTER_URL, '$self["customClusterUrl"]'),
+			default: `={{ ${server} }}`,
 		},
 		{
 			displayName: 'Run Address',
 			name: 'runUrl',
 			type: 'hidden',
-			default: connectionValue('', '$self["customRunUrl"] || ""'),
+			default: `={{ ${advanced('customRunUrl')} }}`,
 		},
 	];
 
