@@ -241,6 +241,14 @@ With **Continue On Fail**, a failed item outputs `{ error, statusCode, ...body }
 
 See [GitHub Releases](https://github.com/leapter/n8n-nodes-leapter/releases) for full release notes.
 
+### 0.3.0
+
+- **Breaking for OAuth2:** The sign-in goes through the Runtime Cluster's own sign-in service. The credential needs a **Client ID** from the cluster's **Integration clients** page; an OAuth2 credential created with 0.2.0 needs that Client ID and a reconnect. Runs with stored evaluation keys keep working in the meantime. Service Account Key credentials do not change.
+- A spent sign-in is refreshed automatically, so the project, Blueprint and field lists keep loading in a long editor session
+- **Map Automatically** sends the fields of the incoming item that the Blueprint names as inputs
+- Field mapping: list inputs are `array` fields, number choices are dropdowns, and a list of choices shows its allowed values
+- Evaluation keys the node creates are named `n8n: <credential name>`
+
 ### 0.2.0
 
 - **Breaking:** Switched to the Leapter Runtime Cluster. Workflows built with 0.1.x must be configured with a new credential.
