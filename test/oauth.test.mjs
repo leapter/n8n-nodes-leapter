@@ -296,11 +296,22 @@ test('a key is named after the credential on one line of at most 64 characters',
 
 test('a spent sign-in is refreshed before a key is created', async () => {
   const ctx = context(data({ expired: true }));
+  const spent = ctx.credentials.oauthTokenData.access_token;
+  // Saving the new key refreshes the sign-in a second time, so the credential's final token is
+  // not the one the key was created with: keep the answer of each refresh.
+  const refreshed = [];
+  const refresh = ctx.helpers.refreshOAuth2Token;
+  ctx.helpers.refreshOAuth2Token = async function (type) {
+    const token = await refresh.call(this, type);
+    refreshed.push(token.access_token);
+    return token;
+  };
   const [[item]] = await node.execute.call(ctx);
   assert.equal(item.json.result, 'ok');
   const mints = ctx.calls.filter(({ url }) => url.endsWith('/keys'));
   assert.equal(mints.length, 1);
-  assert.equal(mints[0].headers.Authorization, `Bearer ${ctx.credentials.oauthTokenData.access_token}`);
+  assert.notEqual(refreshed[0], spent);
+  assert.equal(mints[0].headers.Authorization, `Bearer ${refreshed[0]}`);
 });
 
 test('a sign-in that cannot be refreshed creates no key and asks to reconnect', async () => {
