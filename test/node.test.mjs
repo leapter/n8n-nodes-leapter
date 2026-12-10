@@ -238,6 +238,64 @@ test('an input with fixed values becomes a dropdown, a list an array field witho
   ]);
 });
 
+test('a number choice, which the cluster writes as nested anyOf, becomes a dropdown of numbers', async () => {
+  const one = (value) => ({ type: 'number', enum: [value] });
+  const fields = await fieldsOf(
+    documentWith(
+      {
+        properties: {
+          stars: { description: 'Rating', anyOf: [{ anyOf: [one(1), one(2)] }, one(3)] },
+          referenced: { anyOf: [{ $ref: '#/components/schemas/Low' }, one(20)] },
+          open: { anyOf: [one(1), { type: 'number' }] },
+          empty: { anyOf: [] },
+        },
+      },
+      { Low: { type: 'number', enum: [10] } },
+    ),
+  );
+  assert.deepEqual(fields, [
+    field('body.stars', 'stars - Rating', 'options', {
+      options: [
+        { name: '1', value: 1 },
+        { name: '2', value: 2 },
+        { name: '3', value: 3 },
+      ],
+    }),
+    field('body.referenced', 'referenced', 'options', {
+      options: [
+        { name: '10', value: 10 },
+        { name: '20', value: 20 },
+      ],
+    }),
+    // A leaf without fixed values: not a choice, so the field stays as it was.
+    field('body.open', 'open', 'string'),
+    field('body.empty', 'empty', 'string'),
+  ]);
+});
+
+test('a list without a description shows the description of its items, which names the allowed values', async () => {
+  const fields = await fieldsOf(
+    documentWith(
+      {
+        properties: {
+          tags: {
+            type: 'array',
+            items: { type: 'string', enum: ['new', 'vip'], description: 'Labels Allowed options are [new, vip]' },
+          },
+          own: { type: 'array', description: 'Own text', items: { type: 'string', description: 'Item text' } },
+          referenced: { type: 'array', items: { $ref: '#/components/schemas/Label' } },
+        },
+      },
+      { Label: { type: 'string', description: 'A label' } },
+    ),
+  );
+  assert.deepEqual(fields, [
+    field('body.tags', 'tags - Labels Allowed options are [new, vip]', 'array'),
+    field('body.own', 'own - Own text', 'array'),
+    field('body.referenced', 'referenced - A label', 'array'),
+  ]);
+});
+
 test("references into the document's schemas are followed, for the input and for a field", async () => {
   const fields = await fieldsOf(
     documentWith(
