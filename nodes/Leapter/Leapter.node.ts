@@ -231,6 +231,9 @@ export class Leapter implements INodeType {
           },
         ],
         default: 'visual',
+        // Always has a value: the default. n8n's scanner asks for `required` on a top-level
+        // parameter that is not in an options collection.
+        required: true,
         description: 'How to provide operation parameters',
       },
 
