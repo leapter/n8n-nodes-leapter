@@ -6,7 +6,7 @@ import { test } from 'node:test';
 const require = createRequire(import.meta.url);
 const { Leapter } = require('../dist/nodes/Leapter/Leapter.node.js');
 const { RUN_ADDRESS_MISSING } = require('../dist/nodes/Leapter/cluster.js');
-const { NodeApiError } = require('n8n-workflow');
+const { NodeApiError, NodeHelpers } = require('n8n-workflow');
 
 const NODE = { name: 'Leapter', type: 'CUSTOM.leapter', typeVersion: 1, position: [0, 0], parameters: {} };
 
@@ -592,4 +592,38 @@ test('a run asks 7 times over a minute, then fails', async (t) => {
   await passRetryIntervals(t, 6);
   await refused;
   assert.equal(ctx.calls.length, 7);
+});
+
+// --- What n8n's scanner checks ---
+
+test('Input Mode is a required choice with a default', () => {
+  const inputMode = node.description.properties.find((entry) => entry.name === 'inputMode');
+  assert.equal(inputMode.required, true);
+  assert.equal(inputMode.default, 'visual');
+});
+
+test('a node saved without Input Mode gets Visual Mapping and has no missing parameter', () => {
+  // As an older version of the node saved it: n8n does not store a value that equals the default
+  const saved = { ...NODE, parameters: { project: { __rl: true, mode: 'list', value: 'dev::app' }, operation: 'bp-1' } };
+  const parameters = NodeHelpers.getNodeParameters(
+    node.description.properties,
+    saved.parameters,
+    true,
+    false,
+    saved,
+    node.description,
+  );
+  assert.equal(parameters.inputMode, 'visual');
+  const issues = NodeHelpers.getNodeParametersIssues(
+    node.description.properties,
+    { ...saved, parameters },
+    node.description,
+  );
+  assert.equal(issues?.parameters?.inputMode, undefined);
+});
+
+test("the codex names the node by the package name and the node's name, joined by a dot", () => {
+  const codex = require('../nodes/Leapter/Leapter.node.json');
+  const { name } = require('../package.json');
+  assert.equal(codex.node, `${name}.${node.description.name}`);
 });
