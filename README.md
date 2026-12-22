@@ -8,6 +8,7 @@ Leapter is a decision logic platform: business rules live as visual, versioned *
 
 ## Table of Contents
 
+- [New to Leapter?](#new-to-leapter)
 - [Why Use This Node](#why-use-this-node)
 - [Installation](#installation)
 - [Development Setup](#development-setup)
@@ -17,6 +18,15 @@ Leapter is a decision logic platform: business rules live as visual, versioned *
 - [Usage](#usage)
 - [Resources](#resources)
 - [Version history](#version-history)
+
+## New to Leapter?
+
+You need a Leapter account and one deployed project before the node has anything to run.
+
+1. **Create an account** at [lab.leapter.com](https://lab.leapter.com).
+2. **Create a project.** Describe your rule in plain language, or start with a ready-made example such as the Pizza Pricing Calculator.
+3. **Deploy it.** Click **Deploy** in the project's toolbar, then **Create release**, and deploy to `playground`. See the [step-by-step guide](https://docs.leapter.com/rc/user-guide/deploy-and-call).
+4. **Connect the node** with [OAuth2 Sign-in](#oauth2-sign-in), then pick your project and Blueprint.
 
 ## Why Use This Node
 
@@ -28,6 +38,12 @@ The Leapter node is the easiest, most reliable way to run Leapter Blueprints fro
 - **Traceability and readable errors**: Each run sends n8n's execution ID as `X-Correlation-Id` (searchable under **Runs** in the Admin UI), returns `_metadata.runId` with the output, and turns validation errors, rate limits, and Blueprint exceptions into clear messages.
 
 ## Installation
+
+### n8n Cloud
+
+The node is verified by n8n. Open the node panel in the editor, search for **Leapter** and add it to your workflow. If it does not show up, enable verified community nodes in the n8n Admin Panel and restart your instance.
+
+### Self-hosted n8n
 
 Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes/installation/) in the n8n community nodes documentation, using the package name `n8n-nodes-leapter`.
 
@@ -114,7 +130,7 @@ The first use of a project creates its access key automatically; the node starts
 Choose **Service Account Key** or **OAuth2** in the selector at the top right of the node's credential section.
 
 - **Service Account Key** is the default, for shared or unattended workflows. An admin gives you a key of the cluster's `n8n` service account. Existing workflows keep using this credential without changes.
-- **OAuth2** signs in with your own Leapter account, for members on a registered n8n install. You need the **operator** role in the target environment and n8n **2.27 or later**.
+- **OAuth2** signs in with your own Leapter account, for members on a registered n8n install. You need the **operator** role in the target environment and n8n **2.27 or later**. On Leapter SaaS, every registered user has this role in the `playground` environment.
 
 Both credentials create and store a project's evaluation key on first use. Runs send only that key to the engine; management calls use the service key or the signed-in member's access token.
 
@@ -143,6 +159,8 @@ This is the way to connect on the Leapter SaaS cluster and on a customer cluster
 2. Open your cluster's page **Integration clients** at `<Leapter Server>/auth/clients/` (Leapter SaaS: `https://runtime.leapter.com/auth/clients/`), sign in, add a client with that redirect URL, and copy its **Client ID**.
 3. Paste the **Client ID**. On Leapter SaaS, keep the default **Leapter Server**; for another cluster, enter its address.
 4. Click **Connect**, sign in, and allow access. Then pick a project and Blueprint in the node.
+
+The redirect URL must match exactly. On n8n Cloud it is `https://oauth.n8n.cloud/oauth2/callback`; a self-hosted n8n has its own, so always copy the one shown in the credential. If the sign-in stops with `invalid_redirect_uri`, the client was registered with a different URL: add a new client with the URL from the credential and use its Client ID.
 
 | Field | Value | Required |
 |-------|-------|----------|
